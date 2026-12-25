@@ -2,6 +2,7 @@
 # [KEEP=1] ramroot.sh OUT_DIR : a small Alpine Linux for AArch64 that runs from memory. Needs no root: apk unpacks for another machine.
 # KEEP=1 takes the packages that are there already.
 set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$1"; out="$(cd "$1" && pwd)"; mirror=https://dl-cdn.alpinelinux.org/alpine; rel=latest-stable
 mkdir -p "$out/tool"; cd "$out"
 if [ -z "${KEEP:-}" ]; then
@@ -41,6 +42,7 @@ cat > "$r/etc/inittab" <<'I'
 tty1::respawn:/bin/login -f root
 ttyGS0::respawn:/usr/local/sbin/usb-shell
 ::respawn:/usr/local/sbin/power-key
+::once:/usr/local/sbin/usb-net
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/sbin/openrc shutdown
 I
@@ -61,11 +63,17 @@ for e in /sys/class/input/event*; do
 done
 sleep 60
 I
+tr -d '\r' < "$here/usb-net.sh" > "$r/usr/local/sbin/usb-net"
+tr -d '\r' < "$here/wifi.sh" > "$r/usr/local/sbin/wifi"
+aarch64-linux-gnu-gcc -static -O2 -s -Wall "$here/cube-lp.c" -o "$r/usr/local/sbin/cube-lp"
+mkdir -p "$r/lib/modules/cube" # from scripts/build.sh, if it has run
+for m in wcn_bsp sprd_wlan_combo; do f="$(find "$out/../out/modules" -name "$m.ko" 2>/dev/null | head -1)"; [ -z "$f" ] || cp "$f" "$r/lib/modules/cube/"; done
 chmod 0755 "$r"/usr/local/sbin/*
 cat > "$r/etc/motd" <<'I'
 
 Alpine Linux on the RG Cube, running from memory: everything here is gone at the
 next restart. The power key, or "reboot", goes back to the boot menu.
+"wifi" joins a network.
 Internal storage is /dev/sd*. It holds Android; nothing here mounts it.
 
 I

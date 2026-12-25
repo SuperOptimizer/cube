@@ -41,8 +41,16 @@ next kernel into the device tree's `cma_share` at `0xf0000000`, and it hangs.
 `slotb/ramroot.sh $CUBE_WORK/ramroot` puts an Alpine Linux for AArch64 together
 (no root needed) and `pack.sh` takes it into the image, about 12 MB. The menu's
 "Linux in memory" unpacks it into a tmpfs and switches to it. It has a root shell
-without a password on the USB serial port and on the panel, no network yet, and
-nothing in it outlives a restart. It does not mount internal storage.
+without a password on the USB serial port and on the panel, and nothing in it
+outlives a restart.
+
+Over the same cable it is a network card (NCM; Windows 11 has the driver) with
+ssh, also without a password and on that cable only: `root@fe80::cb:e0ff:fe00:1%N`,
+N being the interface's number on the computer.
+
+`wifi` starts the Marlin3 chip and joins a network. The firmware is the maker's,
+so it is in neither this repo nor the image: it is read from Android's `odm` and
+`vendor` in `super`, which is set read-only first and stays mounted read-only.
 
 ## Turning it off
 
