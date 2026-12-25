@@ -1,0 +1,32 @@
+diff --git a/mainline/scripts/build-modules.sh b/mainline/scripts/build-modules.sh
+index a826f7c..cf40e88 100755
+--- a/mainline/scripts/build-modules.sh
++++ b/mainline/scripts/build-modules.sh
+@@ -46,6 +46,13 @@ if [ "$#" -eq 0 ]; then
+     echo "[mainline] building targeted in-tree (=m) modules (panfrost, sprd-drm, edt-ft5x06, uhid, uinput, gamepads)..."
+     make -C "$SRC_DIR" O="$BUILD_DIR" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+         "${HOST_MAKE_ARGS[@]}" -j"$(nproc)" \
++        lib/fonts/font.ko \
++        drivers/video/fbdev/core/sysfillrect.ko \
++        drivers/video/fbdev/core/syscopyarea.ko \
++        drivers/video/fbdev/core/sysimgblt.ko \
++        drivers/video/fbdev/core/fb_sys_fops.ko \
++        drivers/video/fbdev/core/fb.ko \
++        drivers/gpu/drm/clients/drm_client_lib.ko \
+         drivers/gpu/drm/drm_kms_helper.ko \
+         drivers/gpu/drm/drm_dma_helper.ko \
+         drivers/gpu/drm/drm_shmem_helper.ko \
+@@ -75,6 +82,13 @@ mkdir -p "$MOD_OUT/$KREL/extra"
+ 
+ if [ "$#" -eq 0 ]; then
+     for ko in \
++        "$BUILD_DIR/lib/fonts/font.ko" \
++        "$BUILD_DIR/drivers/video/fbdev/core/sysfillrect.ko" \
++        "$BUILD_DIR/drivers/video/fbdev/core/syscopyarea.ko" \
++        "$BUILD_DIR/drivers/video/fbdev/core/sysimgblt.ko" \
++        "$BUILD_DIR/drivers/video/fbdev/core/fb_sys_fops.ko" \
++        "$BUILD_DIR/drivers/video/fbdev/core/fb.ko" \
++        "$BUILD_DIR/drivers/gpu/drm/clients/drm_client_lib.ko" \
+         "$BUILD_DIR/drivers/gpu/drm/drm_kms_helper.ko" \
+         "$BUILD_DIR/drivers/gpu/drm/drm_dma_helper.ko" \
+         "$BUILD_DIR/drivers/gpu/drm/drm_shmem_helper.ko" \

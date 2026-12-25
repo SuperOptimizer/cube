@@ -7,7 +7,8 @@ Work-in-progress port of mainline Linux 6.18 to the Anbernic RG Cube
 slot B, with Android left in slot A.** The display, D-pad, battery gauge, internal
 storage and a USB shell work. The boot menu switches back to Android and starts
 another kernel with kexec ([micros](https://github.com/SuperOptimizer/micros) has
-run that way). Starting a Linux system from a microSD card is written but not
+run that way), and it starts a small Alpine Linux that runs from memory, with a
+shell over USB. Starting a Linux system from a microSD card is written but not
 tried, and there is no installable Linux system yet.
 
 The Cube shares its SoC, PMIC, Wi-Fi and stick controller with other Anbernic

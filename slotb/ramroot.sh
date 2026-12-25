@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# [KEEP=1] ramroot.sh OUT_DIR : a small Alpine Linux for AArch64 that runs from memory. Needs no root: apk unpacks for another machine.
+# KEEP=1 takes the packages that are there already.
+set -euo pipefail
+mkdir -p "$1"; out="$(cd "$1" && pwd)"; mirror=https://dl-cdn.alpinelinux.org/alpine; rel=latest-stable
+mkdir -p "$out/tool"; cd "$out"
+if [ -z "${KEEP:-}" ]; then
+curl -fsSL -o tool/index.tgz "$mirror/$rel/main/x86_64/APKINDEX.tar.gz"; tar -xzf tool/index.tgz -C tool APKINDEX 2>/dev/null
+ver() { awk -v p="$1" '/^P:/{n=substr($0,3)} /^V:/&&n==p{v=substr($0,3)} END{print v}' tool/APKINDEX; }
+for p in apk-tools-static alpine-keys; do
+    v=$(ver $p); curl -fsSL -o tool/p.apk "$mirror/$rel/main/x86_64/$p-$v.apk"; tar -xzf tool/p.apk -C tool 2>/dev/null
+done
+apk=$(ls tool/sbin/apk.static)
+rm -rf root; mkdir -p root/etc/apk/keys
+cp tool/usr/share/apk/keys/aarch64/* root/etc/apk/keys/ 2>/dev/null || cp tool/etc/apk/keys/* root/etc/apk/keys/
+printf '%s\n' "$mirror/$rel/main" "$mirror/$rel/community" > root/etc/apk/repositories
+"$apk" --arch aarch64 --root root --initdb --usermode --no-scripts --no-cache --keys-dir "$PWD/root/etc/apk/keys" --repositories-file "$PWD/root/etc/apk/repositories" \
+    add alpine-base bash e2fsprogs dosfstools f2fs-tools util-linux evtest htop nano less file \
+        dropbear wpa_supplicant iw alsa-utils curl 2>&1 | tail -5 || true
+fi
+# a download that broke off leaves its package out; this gets it, or stops here
+for i in 1 2 3 4; do
+    tool/sbin/apk.static --arch aarch64 --root root --no-cache --keys-dir "$PWD/root/etc/apk/keys" --repositories-file "$PWD/root/etc/apk/repositories" fix 2>&1 | tail -3 && break
+    [ $i -lt 4 ]
+done
+
+# What the packages' own scripts would have done; those need the other machine.
+r="$PWD/root"
+while read -r p; do p="/${p#/}"; [ -e "$r$p" ] || [ -L "$r$p" ] || { mkdir -p "$r${p%/*}"; ln -s /bin/busybox "$r$p"; }; done < <(cat "$r"/etc/busybox-paths.d/*)
+level() { l=$1; shift; mkdir -p "$r/etc/runlevels/$l"; for s; do [ ! -e "$r/etc/init.d/$s" ] || ln -sf "/etc/init.d/$s" "$r/etc/runlevels/$l/$s"; done; }
+level sysinit devfs dmesg mdev
+level boot bootmisc hostname sysctl loopback
+level shutdown killprocs mount-ro
+echo cube > "$r/etc/hostname"
+: > "$r/etc/fstab"
+cat > "$r/etc/inittab" <<'I'
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+# the panel, and the USB cable; no password: whoever has either has the device
+tty1::respawn:/bin/login -f root
+ttyGS0::respawn:/usr/local/sbin/usb-shell
+::respawn:/usr/local/sbin/power-key
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown
+I
+mkdir -p "$r/usr/local/sbin"
+cat > "$r/usr/local/sbin/usb-shell" <<'I'
+#!/bin/sh
+stty sane 2>/dev/null
+exec /bin/login -f root
+I
+cat > "$r/usr/local/sbin/power-key" <<'I'
+#!/bin/sh
+# the power key restarts, back to the boot menu
+for e in /sys/class/input/event*; do
+    [ "$(cat $e/device/name)" = gpio-keys ] || continue
+    while k=$(dd if=/dev/input/${e##*/} bs=24 count=1 2>/dev/null | hexdump -v -e '12/2 "%04x "') && [ -n "$k" ]; do
+        case "$k" in *"0001 0074 0001 0000"*) exec reboot;; esac
+    done
+done
+sleep 60
+I
+chmod 0755 "$r"/usr/local/sbin/*
+cat > "$r/etc/motd" <<'I'
+
+Alpine Linux on the RG Cube, running from memory: everything here is gone at the
+next restart. The power key, or "reboot", goes back to the boot menu.
+Internal storage is /dev/sd*. It holds Android; nothing here mounts it.
+
+I
+grep PRETTY root/etc/os-release; du -sm root | cut -f1
+chmod -R u+r root # some may only be run, and could not be packed
+(cd root && find . -print0 | LC_ALL=C sort -z | cpio --null -o -H newc --owner 0:0 2>/dev/null) | xz -T0 -6e --check=crc32 > "$out/ramroot.cpio.xz"
+ls -l "$out/ramroot.cpio.xz"

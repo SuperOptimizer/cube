@@ -1,0 +1,22 @@
+Subject: drm/sprd: offer the DMA helpers for the text console
+
+drm_client_setup() was called with no way to make a framebuffer for it.
+
+--- a/drivers/gpu/drm/sprd/sprd_drm.c	2026-12-25 13:50:49.385060345 -0600
++++ b/drivers/gpu/drm/sprd/sprd_drm.c	2026-12-25 13:50:49.388483914 -0600
+@@ -16,6 +16,7 @@
+ #include <drm/drm_atomic_helper.h>
+ #include <drm/clients/drm_client_setup.h>
+ #include <drm/drm_drv.h>
++#include <drm/drm_fbdev_dma.h>
+ #include <drm/drm_gem_dma_helper.h>
+ #include <drm/drm_gem_framebuffer_helper.h>
+ #include <drm/drm_of.h>
+@@ -107,6 +108,7 @@
+ 
+ 	/* GEM Operations */
+ 	DRM_GEM_DMA_DRIVER_OPS,
++	DRM_FBDEV_DMA_DRIVER_OPS,
+ 	.gem_prime_import	= sprd_gem_prime_import,
+ 
+ 	.name			= DRIVER_NAME,

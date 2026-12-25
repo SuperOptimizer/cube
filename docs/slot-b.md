@@ -36,6 +36,14 @@ before is then in `/sys/fs/pstore`. A forced power-off loses it.
 Load with `KEXEC_FILE_NO_CMA` (`cube-kexec` does). Without it Linux 6.18 puts the
 next kernel into the device tree's `cma_share` at `0xf0000000`, and it hangs.
 
+## Linux in memory
+
+`slotb/ramroot.sh $CUBE_WORK/ramroot` puts an Alpine Linux for AArch64 together
+(no root needed) and `pack.sh` takes it into the image, about 12 MB. The menu's
+"Linux in memory" unpacks it into a tmpfs and switches to it. It has a root shell
+without a password on the USB serial port and on the panel, no network yet, and
+nothing in it outlives a restart. It does not mount internal storage.
+
 ## Turning it off
 
 The PMIC's forced power-off is set to two keys: hold **Power and Volume Up**.

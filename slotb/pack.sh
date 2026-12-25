@@ -13,7 +13,8 @@ for t in cube-menu cube-slot cube-kexec; do
     aarch64-linux-gnu-gcc -static -O2 -s -Wall -Wno-unused-result -I"$s" -I/usr/include "$here/$t.c" -o "$s/r/bin/$t"
 done
 [ ! -f "$CUBE_WORK/out/micros" ] || install -D -m 0644 "$CUBE_WORK/out/micros" "$s/r/boot/micros" # its Image, if there is one
-mods="drm_kms_helper drm_dma_helper drm_shmem_helper sprd-drm rgslide_joypad"
+[ ! -f "$CUBE_WORK/ramroot/ramroot.cpio.xz" ] || install -D -m 0644 "$CUBE_WORK/ramroot/ramroot.cpio.xz" "$s/r/boot/ramroot.cpio.xz" # ramroot.sh
+mods="font sysfillrect syscopyarea sysimgblt fb_sys_fops fb drm_kms_helper drm_client_lib drm_dma_helper drm_shmem_helper sprd-drm rgslide_joypad"
 for m in $mods; do f="$(find "$CUBE_WORK/out/modules" -name "$m.ko" | head -1)"; [ -n "$f" ] || { echo "no module $m" >&2; exit 1; }; install -m 0644 "$f" "$s/r/lib/modules/"; done
 echo $mods | tr ' ' '\n' > "$s/r/lib/modules/order"
 (cd "$s/r" && find . -print0 | LC_ALL=C sort -z | cpio --null -o -H newc --owner 0:0 2>/dev/null) > "$s/i.cpio"

@@ -27,7 +27,7 @@ power_key() {
         done
     done
 }
-power_key &
+power_key & helpers=$!
 
 i=0
 while [ -z "$(ls /sys/class/udc 2>/dev/null)" ] && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
@@ -48,7 +48,7 @@ else
     log "no usb controller; restarting"; sync; sleep 1; reboot -f
 fi
 # a shell for whoever has the cable; no password, there is nothing here to protect
-(while :; do setsid sh -c 'exec sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1'; sleep 1; done) &
+(while :; do setsid sh -c 'exec sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1'; sleep 1; done) & helpers="$helpers $!"
 
 for m in $(cat /lib/modules/order); do insmod /lib/modules/$m.ko 2>/dev/null || log "module $m did not load"; done
 log "modules done"
@@ -77,7 +77,22 @@ linux() { # does not come back if it works
     mkdir -p /mnt/root
     mount -t ext4 -o rw,noatime /dev/$1 /mnt/root || return
     log "switching to $1"
-    message; echo > /config/usb_gadget/cube/UDC
+    echo > /config/usb_gadget/cube/UDC
+    enter
+}
+memory() { # the one in this image, unpacked into memory; does not come back if it works. USB stays as it is.
+    mkdir -p /mnt/root
+    mount -t tmpfs -o size=4g,mode=755 tmpfs /mnt/root || return
+    (cd /mnt/root && xzcat /boot/ramroot.cpio.xz | cpio -idm 2>/dev/null)
+    [ -L /mnt/root/sbin/init ] || [ -x /mnt/root/sbin/init ] || { umount /mnt/root; return; }
+    log "switching to memory"
+    enter
+}
+enter() { # what is in /mnt/root
+    message
+    kill $helpers 2>/dev/null
+    for p in /proc/[0-9]*; do case $(readlink $p/fd/0) in */ttyGS0) kill -9 ${p#/proc/};; esac; done 2>/dev/null
+    echo 1 > /sys/class/graphics/fbcon/rotate_all # the panel is mounted a quarter turn round
     umount /sys/kernel/debug /sys/fs/pstore /config /dev/pts 2>/dev/null
     for m in proc sys dev; do mkdir -p /mnt/root/$m; mount --move /$m /mnt/root/$m; done
     exec switch_root /mnt/root /sbin/init
@@ -87,6 +102,7 @@ while :; do
     set -- "Android"
     while read -r n name; do set -- "$@" "${name:-Linux} ($n)"; done < /tmp/systems
     many=$(grep -c . /tmp/systems)
+    [ ! -f /boot/ramroot.cpio.xz ] || set -- "$@" "Linux in memory"
     [ ! -f /boot/micros ] || set -- "$@" "micros (test)"
     set -- "$@" "Look again for a card" "Restart" "Power off"
     message
@@ -96,6 +112,7 @@ while :; do
     shift "$c"
     case $1 in
     Android) message "Starting Android"; cube-slot a > /dev/kmsg 2>&1 && sync && reboot -f;;
+    "Linux in"*) message "Starting Linux"; memory;;
     micros*) message "Starting micros"; sleep 1; cube-kexec /boot/micros - "lcd_size=720x720 scale=2 init=/bin/stay restart" > /dev/kmsg 2>&1;;
     Look*) continue;;
     Restart) message "Restarting"; sync; reboot -f;;

@@ -1,0 +1,15 @@
+Subject: drm/sprd: select DRM_CLIENT_SELECTION
+
+The driver calls drm_client_setup(), but without this the kernel's clients,
+the text console among them, cannot be configured.
+
+--- a/drivers/gpu/drm/sprd/Kconfig
++++ b/drivers/gpu/drm/sprd/Kconfig
+@@ -2,6 +2,7 @@
+ 	tristate "DRM Support for Unisoc SoCs Platform"
+ 	depends on ARCH_SPRD || COMPILE_TEST
+ 	depends on DRM && OF
++	select DRM_CLIENT_SELECTION
+ 	select DRM_GEM_DMA_HELPER
+ 	select DRM_KMS_HELPER
+ 	select DRM_MIPI_DSI
