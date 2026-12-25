@@ -1,0 +1,6 @@
+*.img
+*.pac
+*.zip
+*.ko
+*.dtbo
+/out/

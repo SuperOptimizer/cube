@@ -1,0 +1,120 @@
+Subject: [PATCH] drm/sprd: take handoff modes from the panel the bootloader started
+
+RG Cube: ST7703 720x720, 60 Hz, instead of the RG Slide 1280x960 table.
+
+diff --git a/drivers/gpu/drm/sprd/sprd_dsi.c b/drivers/gpu/drm/sprd/sprd_dsi.c
+index ff80758..a899a1f 100644
+--- a/drivers/gpu/drm/sprd/sprd_dsi.c
++++ b/drivers/gpu/drm/sprd/sprd_dsi.c
+@@ -7,7 +7,10 @@
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <video/display_timing.h>
+ #include <video/mipi_display.h>
++#include <video/of_display_timing.h>
++#include <video/videomode.h>
+ 
+ #include <drm/drm_atomic_helper.h>
+ #include <drm/drm_bridge.h>
+@@ -983,6 +986,85 @@ static int sprd_dsi_encoder_init(struct sprd_dsi *dsi,
+ 	return 0;
+ }
+ 
++/*
++ * The bootloader names the panel it lit up ("lcd_name=" in /chosen/bootargs)
++ * and the stock device tree carries that panel's timings below /lcds. Use them,
++ * so the handoff works on any T820 handheld and not only on one panel.
++ */
++static struct device_node *sprd_dsi_handoff_panel_node(void)
++{
++	struct device_node *lcds, *np = NULL;
++	const char *args, *p;
++	char name[64];
++	size_t len;
++
++	/* CONFIG_CMDLINE_FORCE drops the LK command line, so read it from DT */
++	if (!of_chosen || of_property_read_string(of_chosen, "bootargs", &args))
++		return NULL;
++
++	p = strstr(args, "lcd_name=");
++	if (!p)
++		return NULL;
++	p += strlen("lcd_name=");
++	len = strcspn(p, " ");
++	if (!len || len >= sizeof(name))
++		return NULL;
++	memcpy(name, p, len);
++	name[len] = '\0';
++
++	lcds = of_find_node_by_path("/lcds");
++	if (lcds) {
++		np = of_get_child_by_name(lcds, name);
++		of_node_put(lcds);
++	}
++	return np;
++}
++
++static int sprd_dsi_handoff_get_dt_modes(struct drm_connector *connector)
++{
++	struct display_timings *timings;
++	struct device_node *np;
++	unsigned int i;
++	int count = 0;
++
++	np = sprd_dsi_handoff_panel_node();
++	if (!np)
++		return 0;
++
++	timings = of_get_display_timings(np);
++	if (!timings)
++		goto out_put;
++
++	for (i = 0; i < timings->num_timings; i++) {
++		struct drm_display_mode *mode;
++		struct videomode vm;
++
++		if (videomode_from_timings(timings, &vm, i))
++			continue;
++		mode = drm_mode_create(connector->dev);
++		if (!mode)
++			break;
++
++		drm_display_mode_from_videomode(&vm, mode);
++		mode->type = DRM_MODE_TYPE_DRIVER;
++		if (i == timings->native_mode)
++			mode->type |= DRM_MODE_TYPE_PREFERRED;
++		drm_mode_set_name(mode);
++		drm_mode_probed_add(connector, mode);
++		count++;
++	}
++	display_timings_release(timings);
++
++	/*
++	 * sprd,width-mm/height-mm are a copied 68x121 on every Anbernic T820
++	 * device tree, so leave the physical size unknown.
++	 */
++	drm_dbg_kms(connector->dev, "%pOFn: %d modes from DT\n", np, count);
++out_put:
++	of_node_put(np);
++	return count;
++}
++
+ static int sprd_dsi_handoff_get_modes(struct drm_connector *connector)
+ {
+ 	static const struct drm_display_mode ft8201p_modes[] = {
+@@ -1032,8 +1114,13 @@ static int sprd_dsi_handoff_get_modes(struct drm_connector *connector)
+ 			.type = DRM_MODE_TYPE_DRIVER,
+ 		},
+ 	};
+-	int i, count = 0;
++	int i, count;
++
++	count = sprd_dsi_handoff_get_dt_modes(connector);
++	if (count)
++		return count;
+ 
++	drm_warn(connector->dev, "no panel timings in DT, assuming FT8201P\n");
+ 	for (i = 0; i < ARRAY_SIZE(ft8201p_modes); i++) {
+ 		struct drm_display_mode *mode;
+ 

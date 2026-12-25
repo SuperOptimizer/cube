@@ -1,0 +1,52 @@
+diff --git a/mainline/initramfs/init b/mainline/initramfs/init
+index 636c5d5..310e42d 100755
+--- a/mainline/initramfs/init
++++ b/mainline/initramfs/init
+@@ -45,7 +45,7 @@ if [ -n "$udc" ]; then
+ 
+     echo 0x1d6b > "$g/idVendor"
+     echo 0x0104 > "$g/idProduct"
+-    echo "RG Slide Mainline M0" > "$g/strings/0x409/product"
++    echo "RG Cube Mainline M0" > "$g/strings/0x409/product"
+     echo "rgslide-linux" > "$g/strings/0x409/manufacturer"
+     echo "rgslide-m0" > "$g/strings/0x409/serialnumber"
+     echo "02:50:00:00:55:02" > "$g/functions/ecm.usb0/dev_addr"
+@@ -112,7 +112,7 @@ boot_rootfs() {
+     exec switch_root /mnt/root /sbin/init
+ }
+ 
+-if ! grep -q 'rgslide.rescue=1' /proc/cmdline 2>/dev/null; then
++if ! grep -q 'cube.rescue=1' /proc/cmdline 2>/dev/null; then
+     boot_rootfs || log "rootfs: switch_root failed, dropping to rescue shell"
+ fi
+ 
+diff --git a/mainline/modules/rgslide_joypad/rgslide_joypad.c b/mainline/modules/rgslide_joypad/rgslide_joypad.c
+index a17e1f9..7d56777 100644
+--- a/mainline/modules/rgslide_joypad/rgslide_joypad.c
++++ b/mainline/modules/rgslide_joypad/rgslide_joypad.c
+@@ -136,6 +136,10 @@ static int rgslide_mcu_probe(struct spi_device *spi)
+ 	mcu->tx_buf[0] = 0x5a;
+ 	mcu->tx_buf[1] = 0x3a;
+ 	mcu->tx_buf[2] = 0x66;
++	/* RG Cube stock sprd_spi_mcu_probe() sends 5a 3a 66 66 00 0d 0a */
++	mcu->tx_buf[3] = 0x66;
++	mcu->tx_buf[5] = 0x0d;
++	mcu->tx_buf[6] = 0x0a;
+ 
+ 	mcu->sim_vdd = devm_regulator_get_optional(&spi->dev, "sim-vdd");
+ 	if (!IS_ERR(mcu->sim_vdd)) {
+@@ -150,9 +154,12 @@ static int rgslide_mcu_probe(struct spi_device *spi)
+ 
+ 	mcu->rst_gpio = devm_gpiod_get_optional(&spi->dev, "reset", GPIOD_OUT_LOW);
+ 	if (!IS_ERR_OR_NULL(mcu->rst_gpio)) {
+-		gpiod_set_value_cansleep(mcu->rst_gpio, 1);
++		/*
++		 * RG Cube: reset-gpios is flagged ACTIVE_HIGH and the stock
++		 * driver leaves it at logical 1, i.e. high means "running".
++		 */
+ 		msleep(10);
+-		gpiod_set_value_cansleep(mcu->rst_gpio, 0);
++		gpiod_set_value_cansleep(mcu->rst_gpio, 1);
+ 	}
+ 
+ 	mcu->wake_gpio = devm_gpiod_get_optional(&spi->dev, "wakeup", GPIOD_OUT_HIGH);

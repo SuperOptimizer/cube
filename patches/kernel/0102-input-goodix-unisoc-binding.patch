@@ -1,0 +1,34 @@
+Subject: [PATCH] Input: goodix - support the Unisoc vendor binding
+
+Bind "goodix,gt9xx" and derive the interrupt from irq-gpios (RG Cube).
+
+diff --git a/drivers/input/touchscreen/goodix.c b/drivers/input/touchscreen/goodix.c
+index 17fcfe4..09b2c82 100644
+--- a/drivers/input/touchscreen/goodix.c
++++ b/drivers/input/touchscreen/goodix.c
+@@ -993,6 +993,17 @@ retry_get_irq_gpio:
+ 
+ 	ts->gpiod_int = gpiod;
+ 
++	/*
++	 * Vendor device trees (Anbernic T820) describe the interrupt only as
++	 * irq-gpios, without an interrupts property. Polling is the fallback.
++	 */
++	if (!ts->client->irq && gpiod && dev->of_node) {
++		int irq = gpiod_to_irq(gpiod);
++
++		if (irq > 0)
++			ts->client->irq = irq;
++	}
++
+ 	/* Get the reset line GPIO pin number */
+ 	gpiod = devm_gpiod_get_optional(dev, GOODIX_GPIO_RST_NAME, GPIOD_ASIS);
+ 	if (IS_ERR(gpiod))
+@@ -1556,6 +1567,7 @@ static const struct of_device_id goodix_of_match[] = {
+ 	{ .compatible = "goodix,gt928" },
+ 	{ .compatible = "goodix,gt9286" },
+ 	{ .compatible = "goodix,gt967" },
++	{ .compatible = "goodix,gt9xx" }, /* Unisoc vendor binding */
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, goodix_of_match);

@@ -1,0 +1,57 @@
+# Linux for the Anbernic RG Cube
+
+Work-in-progress port of mainline Linux 6.18 to the Anbernic RG Cube
+(Unisoc T820 / UMS9620, `ums9620_2h10`).
+
+**Status: builds are in progress; nothing here has been booted on a Cube yet.**
+
+The Cube shares its SoC, PMIC, Wi-Fi and stick controller with other Anbernic
+T820 handhelds, so this repo is only a small delta on top of
+[crisazas/rgslide-linux](https://github.com/crisazas/rgslide-linux) (pinned in
+`scripts/env.sh`), which runs on the RG Slide.
+
+## Hardware
+
+| Part | RG Cube | Driver | State |
+|---|---|---|---|
+| Panel | ST7703 (`lcd_st7703_qv040ynq_mipi_720x720`), 4-lane DSI, 60 Hz | `sprd-drm`, bootloader handoff, `patches/kernel/0101` | untested |
+| Touch | Goodix GT9xx, i2c-3 `0x14` | mainline `goodix`, `patches/kernel/0102` | untested |
+| Sticks, triggers | SPI microcontroller, 64-byte frames | upstream `rgslide_joypad`, `patches/upstream/0001` | protocol matched against the stock driver, untested |
+| Buttons | 18 GPIOs (`singleadc-joypad` node) | upstream `rgslide_joypad` | untested |
+| Backlight | PWM channel 0 | upstream | untested |
+| Fan | PWM channel 3, enable GPIO 121 | `pwm-fan` | untested |
+| GPU | Mali-G57 | Panfrost | untested |
+| Wi-Fi, Bluetooth | Marlin3-Lite over SDIO | upstream modules | untested |
+| Storage | UFS | upstream | untested |
+| Stick LEDs | driven through the stick controller | none yet | not started |
+
+See [docs/hardware.md](docs/hardware.md) for how each of these was established.
+
+## Build
+
+On Debian or Ubuntu (WSL2 works), from a clone of this repo:
+
+```sh
+sudo apt-get install build-essential gcc-aarch64-linux-gnu bc bison flex \
+    libssl-dev libelf-dev device-tree-compiler lz4 cpio xz-utils zstd gpgv \
+    curl git patch python3 kmod
+./scripts/build.sh
+```
+
+Output goes to `~/cube-work/out` (override with `CUBE_WORK`):
+
+- `boot-rescue.img`: kernel plus a RAM-only shell over USB. Never mounts storage.
+- `boot.img`: boots a root filesystem from `userdata`. **Do not use this with
+  Android installed**; it needs `userdata` replaced first.
+
+## Not in this repo
+
+Anbernic firmware, vendor kernel modules and the bootloader unlock tools are
+not redistributed here. [docs/device-setup.md](docs/device-setup.md) lists where
+they come from, with checksums.
+
+## Licence
+
+Kernel patches are GPL-2.0. Scripts and docs are MIT, matching rgslide-linux.
+`hardware/*.dts` is decompiled from the device's own device tree and is included
+as hardware documentation; the serial number has been removed.
