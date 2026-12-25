@@ -11,6 +11,10 @@ Regenerate it with `scripts/decode_dt.sh`.
 - The kernel reuses the stock `vendor_boot` device tree unchanged.
 - LK passes `lcd_name=lcd_st7703_qv040ynq_mipi_720x720 lcd_id=ID7703
   lcd_base=b0000000`. Its framebuffer stays reserved at `0xb0000000`.
+- `fastboot boot` does not work: LK answers OKAY, ignores the image and starts
+  the installed system (tested 2026-12-25). Test kernels must be flashed.
+- fastboot `max-download-size` is 128 MiB; `boot_b` is 64 MiB. Slot state
+  variables (`slot-successful` and similar) come back empty.
 - ramoops at `0xfff80000` (256 KiB) is available for crash logs.
 
 ## Panel

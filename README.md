@@ -3,7 +3,9 @@
 Work-in-progress port of mainline Linux 6.18 to the Anbernic RG Cube
 (Unisoc T820 / UMS9620, `ums9620_2h10`).
 
-**Status: builds are in progress; nothing here has been booted on a Cube yet.**
+**Status: the kernel and boot images build. Nothing here has been booted on a
+Cube yet.** `fastboot boot` is ignored by the stock bootloader, so a first test
+needs a flashed slot.
 
 The Cube shares its SoC, PMIC, Wi-Fi and stick controller with other Anbernic
 T820 handhelds, so this repo is only a small delta on top of
