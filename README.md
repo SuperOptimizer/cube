@@ -5,8 +5,10 @@ Work-in-progress port of mainline Linux 6.18 to the Anbernic RG Cube
 
 **Status: boots on a retail RG Cube (first boot 2026-12-25), from
 slot B, with Android left in slot A.** The display, D-pad, battery gauge, internal
-storage and a USB shell work. A boot menu runs on the screen; it does not start
-other systems yet, and there is no installable Linux system yet.
+storage and a USB shell work. The boot menu switches back to Android and starts
+another kernel with kexec ([micros](https://github.com/SuperOptimizer/micros) has
+run that way). Starting a Linux system from a microSD card is written but not
+tried, and there is no installable Linux system yet.
 
 The Cube shares its SoC, PMIC, Wi-Fi and stick controller with other Anbernic
 T820 handhelds, so this repo is only a small delta on top of

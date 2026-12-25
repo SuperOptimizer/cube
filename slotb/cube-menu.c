@@ -128,7 +128,7 @@ int main(int argc, char **argv)
                 if (e.type == EV_KEY && e.value) { /* (the pad says up and down as ABS_HAT0Y as well: once is enough) */
                     if (e.code == BTN_DPAD_UP || e.code == KEY_UP || e.code == KEY_VOLUMEUP) go = -1;
                     if (e.code == BTN_DPAD_DOWN || e.code == KEY_DOWN || e.code == KEY_VOLUMEDOWN) go = 1;
-                    if (e.value == 1 && (e.code == BTN_EAST || e.code == BTN_START || e.code == KEY_ENTER)) chosen = at;
+                    if (e.value == 1 && (e.code == BTN_SOUTH || e.code == BTN_START || e.code == KEY_ENTER)) chosen = at;
                 }
                 if (e.type == EV_ABS && e.code == ABS_Y && !tx[i].maximum) { /* the left stick: once for every push */
                     struct input_absinfo a;

@@ -17,6 +17,25 @@ B once and goes back to Android at the next restart. Tested twice.
 Use platform-tools r34. Version 37 first tries to fetch `super`, which this
 bootloader cannot do, and gives up.
 
+## Slot B as the default
+
+`cube-slot b` (on the device) makes slot B first with seven tries, and `init`
+does this at every start. It is never marked successful, so an image that stops
+getting that far uses its tries up and the bootloader goes back to Android.
+`cube-slot a`, or "Android" in the menu, makes slot A first again. Android does
+not switch back by itself; use fastboot with a `misc` image for that.
+
+## Hangs, and their logs
+
+The PMIC watchdog runs from the bootloader on, and patch 0103 keeps it running
+over restarts and kexec, so a hang ends in a reset after a minute. The log from
+before is then in `/sys/fs/pstore`. A forced power-off loses it.
+
+## kexec
+
+Load with `KEXEC_FILE_NO_CMA` (`cube-kexec` does). Without it Linux 6.18 puts the
+next kernel into the device tree's `cma_share` at `0xf0000000`, and it hangs.
+
 ## Turning it off
 
 The PMIC's forced power-off is set to two keys: hold **Power and Volume Up**.

@@ -1,0 +1,64 @@
+Subject: watchdog: ump9620-pmic-wdt: keep running over a restart and kexec
+
+The watchdog was stopped before every restart, so nothing reset the device when the
+next kernel hung. Stop it for a power-off or halt only.
+
+--- a/drivers/watchdog/ump9620-pmic-wdt.c	2026-12-25 13:26:25.184092887 -0600
++++ b/drivers/watchdog/ump9620-pmic-wdt.c	2026-12-25 13:26:25.206860340 -0600
+@@ -15,6 +15,7 @@
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/reboot.h>
+ #include <linux/regmap.h>
+ #include <linux/watchdog.h>
+ 
+@@ -35,6 +36,7 @@
+ 	struct watchdog_device wdd;
+ 	struct regmap *map;
+ 	u32 base;
++	struct notifier_block reboot;
+ 	bool suspended;		/* stopped for a system sleep, to be armed again on resume */
+ };
+ 
+@@ -144,6 +146,21 @@
+ 	.set_timeout = ump9620_wdt_set_timeout,
+ };
+ 
++/*
++ * It goes on over a restart, with a whole timeout from here, and over kexec too: a next kernel that does not get
++ * as far as this driver is then reset. Only a device that is to stay off must not have it running.
++ */
++static int ump9620_wdt_reboot(struct notifier_block *nb, unsigned long what, void *cmd)
++{
++	struct ump9620_wdt *w = container_of(nb, struct ump9620_wdt, reboot);
++
++	if (what == SYS_POWER_OFF || what == SYS_HALT)
++		ump9620_wdt_ctrl(w, false);
++	else if (watchdog_active(&w->wdd) || watchdog_hw_running(&w->wdd))
++		ump9620_wdt_load(w, w->wdd.timeout);
++	return NOTIFY_DONE;
++}
++
+ static int ump9620_wdt_probe(struct platform_device *pdev)
+ {
+ 	struct ump9620_wdt *w;
+@@ -166,7 +183,7 @@
+ 	w->wdd.max_timeout = WDT_MAX;
+ 	w->wdd.timeout = WDT_DEFAULT;
+ 	watchdog_set_drvdata(&w->wdd, w);
+-	watchdog_stop_on_reboot(&w->wdd);
++	w->reboot.notifier_call = ump9620_wdt_reboot;
+ 
+ 	regmap_read(w->map, w->base + WDT_CTRL, &ctrl);
+ 	if (ctrl & WDT_CNT_EN) {
+@@ -180,6 +197,9 @@
+ 	ret = devm_watchdog_register_device(&pdev->dev, &w->wdd);
+ 	if (ret)
+ 		return ret;
++	ret = devm_register_reboot_notifier(&pdev->dev, &w->reboot);
++	if (ret)
++		return ret;
+ 	dev_info(&pdev->dev, "LK ctrl %#x, %s with %u s timeout\n", ctrl,
+ 		 (ctrl & WDT_CNT_EN) ? "running" : "stopped", w->wdd.timeout);
+ 	return 0;

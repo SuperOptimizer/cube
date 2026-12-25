@@ -1,6 +1,6 @@
 #!/bin/sh
-# Slot B's first program: a shell over USB, the display and the buttons, and a word on the screen. The boot menu is to start from here.
-# Mounts none of the device's storage by itself.
+# Slot B's first program: a shell over USB, the display and the buttons, then the boot menu.
+# Of the device's own storage it touches misc only (which slot is next); a card is looked at read-only until it is chosen.
 /bin/busybox mkdir -p /proc /sys /dev /tmp /run /config /mnt
 /bin/busybox mount -t proc proc /proc
 /bin/busybox mount -t sysfs sysfs /sys
@@ -52,5 +52,54 @@ fi
 
 for m in $(cat /lib/modules/order); do insmod /lib/modules/$m.ko 2>/dev/null || log "module $m did not load"; done
 log "modules done"
-setsid cube-menu -m "RG Cube slot B: shell on USB" </dev/null 2>/dev/kmsg &
-while :; do sleep 60; done
+
+cube-slot b > /dev/kmsg 2>&1 # we are up: all our tries again (cube-slot.c)
+
+message() { # until the next one, or the menu
+    [ -z "$shown" ] || { kill $shown; wait $shown; } 2>/dev/null
+    shown=
+    [ -z "$1" ] || { cube-menu -m "$1" </dev/null 2>/dev/kmsg & shown=$!; }
+}
+# a Linux system on the card: a partition with /sbin/init. Looked at read-only.
+systems() {
+    mkdir -p /mnt/look
+    for d in /sys/class/block/mmcblk*; do
+        n=${d##*/}
+        case $n in mmcblk*boot*|mmcblk*rpmb|'mmcblk*') continue;; esac
+        mount -t ext4 -o ro,noload /dev/$n /mnt/look 2>/dev/null || continue
+        if [ -x /mnt/look/sbin/init ] || [ -L /mnt/look/sbin/init ]; then
+            echo "$n $(sed -n 's/^PRETTY_NAME="*\([^"]*\)"*$/\1/p' /mnt/look/etc/os-release 2>/dev/null)"
+        fi
+        umount /mnt/look
+    done
+}
+linux() { # does not come back if it works
+    mkdir -p /mnt/root
+    mount -t ext4 -o rw,noatime /dev/$1 /mnt/root || return
+    log "switching to $1"
+    message; echo > /config/usb_gadget/cube/UDC
+    umount /sys/kernel/debug /sys/fs/pstore /config /dev/pts 2>/dev/null
+    for m in proc sys dev; do mkdir -p /mnt/root/$m; mount --move /$m /mnt/root/$m; done
+    exec switch_root /mnt/root /sbin/init
+}
+while :; do
+    systems > /tmp/systems
+    set -- "Android"
+    while read -r n name; do set -- "$@" "${name:-Linux} ($n)"; done < /tmp/systems
+    many=$(grep -c . /tmp/systems)
+    [ ! -f /boot/micros ] || set -- "$@" "micros (test)"
+    set -- "$@" "Look again for a card" "Restart" "Power off"
+    message
+    c=$(cube-menu "RG Cube" "$@" 2>/dev/kmsg) || { log "no menu"; sleep 60; continue; }
+    log "chosen: $c"
+    [ "$c" -ge 1 ] && [ "$c" -le "$many" ] && linux "$(sed -n "${c}s/ .*//p" /tmp/systems)"
+    shift "$c"
+    case $1 in
+    Android) message "Starting Android"; cube-slot a > /dev/kmsg 2>&1 && sync && reboot -f;;
+    micros*) message "Starting micros"; sleep 1; cube-kexec /boot/micros - "lcd_size=720x720 scale=2 init=/bin/stay restart" > /dev/kmsg 2>&1;;
+    Look*) continue;;
+    Restart) message "Restarting"; sync; reboot -f;;
+    Power*) message "Turning off"; sync; poweroff -f;;
+    esac
+    message "That did not work"; sleep 4
+done
