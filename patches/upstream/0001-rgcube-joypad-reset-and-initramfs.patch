@@ -21,7 +21,7 @@ index 636c5d5..310e42d 100755
  fi
  
 diff --git a/mainline/modules/rgslide_joypad/rgslide_joypad.c b/mainline/modules/rgslide_joypad/rgslide_joypad.c
-index a17e1f9..7d56777 100644
+index a17e1f9..7683d22 100644
 --- a/mainline/modules/rgslide_joypad/rgslide_joypad.c
 +++ b/mainline/modules/rgslide_joypad/rgslide_joypad.c
 @@ -136,6 +136,10 @@ static int rgslide_mcu_probe(struct spi_device *spi)
@@ -50,3 +50,43 @@ index a17e1f9..7d56777 100644
  	}
  
  	mcu->wake_gpio = devm_gpiod_get_optional(&spi->dev, "wakeup", GPIOD_OUT_HIGH);
+@@ -179,6 +186,9 @@ static void rgslide_mcu_remove(struct spi_device *spi)
+ 		regulator_disable(mcu->sim_vdd);
+ }
+ 
++/* RG Cube: what L2 and R2 reach when pressed all the way, less a little */
++#define RGCUBE_TRIG_MAX	14300
++
+ static const struct of_device_id rgslide_mcu_of_match[] = {
+ 	{ .compatible = "sprd,spi-mcu-joy" },
+ 	{ }
+@@ -353,13 +363,16 @@ static void rgslide_joypad_poll(struct input_dev *input)
+ 		for (i = 0; i < 4; i++) {
+ 			int val = (int)axes[i] - (int)jp->center[i];
+ 
++			/* RG Cube: up is the larger number, evdev has it the smaller */
++			if (axis_codes[i] == ABS_Y || axis_codes[i] == ABS_RY)
++				val = -val;
+ 			val = clamp(val, -16384, 16383);
+ 			input_report_abs(input, axis_codes[i], val);
+ 		}
+ 		input_report_abs(input, ABS_Z,
+-				 clamp(abs((int)axes[4] - (int)jp->trig_rest[0]), 0, 32767));
++				 clamp(abs((int)axes[4] - (int)jp->trig_rest[0]), 0, RGCUBE_TRIG_MAX));
+ 		input_report_abs(input, ABS_RZ,
+-				 clamp(abs((int)axes[5] - (int)jp->trig_rest[1]), 0, 32767));
++				 clamp(abs((int)axes[5] - (int)jp->trig_rest[1]), 0, RGCUBE_TRIG_MAX));
+ 	}
+ 
+ 	input_sync(input);
+@@ -478,8 +491,8 @@ static int rgslide_joypad_probe(struct platform_device *pdev)
+ 
+ 	for (i = 0; i < 4; i++)
+ 		input_set_abs_params(jp->input, axis_codes[i], -16384, 16383, 64, 512);
+-	input_set_abs_params(jp->input, ABS_Z, 0, 32767, 64, 64);
+-	input_set_abs_params(jp->input, ABS_RZ, 0, 32767, 64, 64);
++	input_set_abs_params(jp->input, ABS_Z, 0, RGCUBE_TRIG_MAX, 64, 64);
++	input_set_abs_params(jp->input, ABS_RZ, 0, RGCUBE_TRIG_MAX, 64, 64);
+ 
+ 	ret = input_setup_polling(jp->input, rgslide_joypad_poll);
+ 	if (ret)

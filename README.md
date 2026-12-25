@@ -4,13 +4,12 @@ Work-in-progress port of mainline Linux 6.18 to the Anbernic RG Cube
 (Unisoc T820 / UMS9620, `ums9620_2h10`).
 
 **Status: boots on a retail RG Cube (first boot 2026-12-25), from
-slot B, with Android left in slot A.** The display, D-pad, battery gauge, internal
-storage and a USB shell work. The boot menu switches back to Android and starts
+slot B, with Android left in slot A.** The display, sticks, triggers, touch,
+sound, battery gauge and a USB shell work. The boot menu switches back to Android and starts
 another kernel with kexec ([micros](https://github.com/SuperOptimizer/micros) has
 run that way), and it starts a small Alpine Linux that runs from memory, with a
 shell and a network over USB; Wi-Fi and Bluetooth
-scan, joining a network and pairing are not tried yet. Sound plays without errors;
-whether it can be heard is not confirmed. Starting a Linux system from a microSD card is written but not
+scan, joining a network and pairing are not tried yet. Starting a Linux system from a microSD card is written but not
 tried, and there is no installable Linux system yet.
 
 The Cube shares its SoC, PMIC, Wi-Fi and stick controller with other Anbernic
@@ -23,13 +22,14 @@ T820 handhelds, so this repo is only a small delta on top of
 | Part | RG Cube | Driver | State |
 |---|---|---|---|
 | Panel | ST7703 (`lcd_st7703_qv040ynq_mipi_720x720`), 4-lane DSI, 60 Hz | `sprd-drm`, bootloader handoff, `patches/kernel/0101` | works, 720x720 at 60 Hz; mounted a quarter turn to the left |
-| Touch | Goodix GT9xx, i2c-3 `0x14` | mainline `goodix`, `patches/kernel/0102` | detected, not tried |
-| Sticks, triggers | SPI microcontroller, 64-byte frames | upstream `rgslide_joypad`, `patches/upstream/0001` | sends data, axes not checked |
-| Buttons | 18 GPIOs (`singleadc-joypad` node) | upstream `rgslide_joypad` | D-pad works, others not checked |
+| Touch | Goodix GT9xx, i2c-3 `0x14` | mainline `goodix`, `patches/kernel/0102`, `0106` | works; reported in the coordinates of the turned panel |
+| Sticks, triggers | SPI microcontroller, 64-byte frames | upstream `rgslide_joypad`, `patches/upstream/0001` | work, directions and reach checked by hand |
+| Buttons | 18 GPIOs (`singleadc-joypad` node) | upstream `rgslide_joypad` | D-pad, A, Start, Select, stick clicks and Home (`KEY_BACK`) work; B, X, Y, L1, R1 not checked under Linux |
 | Backlight | PWM channel 0 | upstream | on; changing it not tried |
 | Fan | PWM channel 3, enable GPIO 121 | `pwm-fan` | detected, not tried |
-| GPU | Mali-G57 | Panfrost | untested |
-| Wi-Fi, Bluetooth | Marlin3-Lite over SDIO | upstream modules | untested |
+| GPU | Mali-G57 | Panfrost | the driver loads and has run a test job; OpenGL not tried |
+| Wi-Fi, Bluetooth | Marlin3-Lite over SDIO | upstream modules, `slotb/wifi.sh`, `slotb/bluetooth.sh` | both scan; joining and pairing not tried |
+| Sound | AGDSP, UMP9620 codec | upstream modules, `slotb/sound.sh` | speakers work; headphones and microphone not tried |
 | Storage | UFS | upstream | detected, partitions listed; reading and writing not tried |
 | Battery, charger | UMP9620 gauge, AW32257 | upstream | level and charging state reported |
 | microSD | `22210000.sdio` | upstream | detected, no card tried |

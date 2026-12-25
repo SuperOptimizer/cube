@@ -1,0 +1,23 @@
+Subject: Input: goodix: RG Cube: touches in the coordinates of the turned panel
+
+--- a/drivers/input/touchscreen/goodix.c	2026-12-25 16:21:49.917033753 -0600
++++ b/drivers/input/touchscreen/goodix.c	2026-12-25 16:21:49.931038860 -0600
+@@ -1188,6 +1188,18 @@
+ 	/* Try overriding touchscreen parameters via device properties */
+ 	touchscreen_parse_properties(ts->input_dev, true, &ts->prop);
+ 
++	/*
++	 * RG Cube: the panel is mounted a quarter turn round and the touch
++	 * layer is not; swapped, both have the framebuffer's coordinates.
++	 */
++	if (device_is_compatible(&ts->client->dev, "goodix,gt9xx") &&
++	    of_machine_is_compatible("sprd,ums9620") && !ts->prop.swap_x_y) {
++		struct input_absinfo *abs = ts->input_dev->absinfo;
++
++		swap(abs[ABS_MT_POSITION_X], abs[ABS_MT_POSITION_Y]);
++		ts->prop.swap_x_y = true;
++	}
++
+ 	if (!ts->prop.max_x || !ts->prop.max_y || !ts->max_touch_num) {
+ 		if (!ts->reset_controller_at_probe &&
+ 		    ts->irq_pin_access_method != IRQ_PIN_ACCESS_NONE) {
