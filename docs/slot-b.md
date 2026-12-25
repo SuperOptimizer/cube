@@ -64,6 +64,9 @@ started again; and playback stalls with large periods, 1024 frames are fine.
 Do not read `/sys/kernel/debug/clk/clk_summary`: it touches blocks without power
 and stops the device too.
 
+`glcube` shows a turning cube by OpenGL ES; the left stick turns it, Start ends it. It is
+there if `scripts/mesa.sh` has run before `slotb/ramroot.sh`.
+
 `fan` says what the fan does; `fan off`, `fan full`, `fan 128` and `fan auto` change
 it. By itself it goes on at 55 degrees and off under 48. From 75 degrees on it runs at
 full speed whatever was asked for. The kernel starts it at full speed, so a system

@@ -24,7 +24,7 @@ sed -i '/^f:s$/d' root/lib/apk/db/installed
 for i in 1 2 3 4; do
     tool/sbin/apk.static --arch aarch64 --root root --no-cache --keys-dir "$PWD/root/etc/apk/keys" --repositories-file "$PWD/root/etc/apk/repositories" \
         add --no-scripts alpine-base bash e2fsprogs dosfstools f2fs-tools util-linux evtest htop nano less file \
-        dropbear wpa_supplicant iw alsa-utils curl bluez bluez-deprecated 2>&1 | tail -3 && break
+        dropbear wpa_supplicant iw alsa-utils curl bluez bluez-deprecated libdrm libstdc++ zlib 2>&1 | tail -3 && break
     [ $i -lt 4 ]
 done
 grep -q ^messagebus: root/etc/passwd || { echo 'messagebus:x:100:101:messagebus:/dev/null:/sbin/nologin' >> root/etc/passwd; echo 'messagebus:x:101:' >> root/etc/group; }
@@ -48,6 +48,7 @@ ttyGS0::respawn:/usr/local/sbin/usb-shell
 ::respawn:/usr/local/sbin/power-key
 ::respawn:/usr/local/sbin/fan run
 ::once:/usr/local/sbin/usb-net
+::once:/usr/local/sbin/gl-driver
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/sbin/openrc shutdown
 I
@@ -68,6 +69,11 @@ for e in /sys/class/input/event*; do
 done
 sleep 60
 I
+cat > "$r/usr/local/sbin/gl-driver" <<'I'
+#!/bin/sh
+for m in gpu-sched panfrost; do [ ! -e /lib/modules/cube/$m.ko ] || insmod /lib/modules/cube/$m.ko; done
+I
+[ ! -f "$out/../mesa/gl.tar" ] || tar -xf "$out/../mesa/gl.tar" --no-same-owner -C "$r" # scripts/mesa.sh
 tr -d '\r' < "$here/usb-net.sh" > "$r/usr/local/sbin/usb-net"
 for t in wifi sound bluetooth fan; do tr -d '\r' < "$here/$t.sh" > "$r/usr/local/sbin/$t"; done
 f="$(ls "$out"/../rgslide-linux/third_party/mu300-linux/tools/bt-init/mu300-bt-init.c 2>/dev/null || true)" # writes the chip's Bluetooth settings
@@ -86,7 +92,7 @@ cat > "$r/etc/motd" <<'I'
 
 Alpine Linux on the RG Cube, running from memory: everything here is gone at the
 next restart. The power key, or "reboot", goes back to the boot menu.
-"wifi" joins a network.
+"wifi" joins a network; "bluetooth", "sound", "fan" do what they say. "glcube" is OpenGL.
 Internal storage is /dev/sd*. It holds Android; nothing here mounts it.
 
 I
