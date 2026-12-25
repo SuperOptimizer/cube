@@ -52,6 +52,18 @@ N being the interface's number on the computer.
 so it is in neither this repo nor the image: it is read from Android's `odm` and
 `vendor` in `super`, which is set read-only first and stays mounted read-only.
 
+`bluetooth` starts the same chip's other half; then use `bluetoothctl`. It gets the
+Wi-Fi's address with the bit for "nobody was given this" set.
+
+`sound` starts the speakers' path. The sound processor's firmware is read from
+`l_agdsp_a`. Two things to know when changing it: the AGCP block stops the whole
+device (a synchronous external abort) when it is touched while asleep, so hold it
+with the `agdsp_access_en` control, and let go of that before the processor is
+started again; and playback stalls with large periods, 1024 frames are fine.
+
+Do not read `/sys/kernel/debug/clk/clk_summary`: it touches blocks without power
+and stops the device too.
+
 ## Turning it off
 
 The PMIC's forced power-off is set to two keys: hold **Power and Volume Up**.

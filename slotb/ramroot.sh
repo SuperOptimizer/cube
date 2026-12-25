@@ -15,15 +15,19 @@ apk=$(ls tool/sbin/apk.static)
 rm -rf root; mkdir -p root/etc/apk/keys
 cp tool/usr/share/apk/keys/aarch64/* root/etc/apk/keys/ 2>/dev/null || cp tool/etc/apk/keys/* root/etc/apk/keys/
 printf '%s\n' "$mirror/$rel/main" "$mirror/$rel/community" > root/etc/apk/repositories
-"$apk" --arch aarch64 --root root --initdb --usermode --no-scripts --no-cache --keys-dir "$PWD/root/etc/apk/keys" --repositories-file "$PWD/root/etc/apk/repositories" \
-    add alpine-base bash e2fsprogs dosfstools f2fs-tools util-linux evtest htop nano less file \
-        dropbear wpa_supplicant iw alsa-utils curl 2>&1 | tail -5 || true
+"$apk" --arch aarch64 --root root --initdb --usermode --no-scripts --no-cache --keys-dir "$PWD/root/etc/apk/keys" \
+    --repositories-file "$PWD/root/etc/apk/repositories" add alpine-base 2>&1 | tail -3 || true
 fi
-# a download that broke off leaves its package out; this gets it, or stops here
+# scripts that could not run here are remembered as errors; what they do is done below
+sed -i '/^f:s$/d' root/lib/apk/db/installed
+# a download that broke off leaves its package out; the next time round gets it, or stops here
 for i in 1 2 3 4; do
-    tool/sbin/apk.static --arch aarch64 --root root --no-cache --keys-dir "$PWD/root/etc/apk/keys" --repositories-file "$PWD/root/etc/apk/repositories" fix 2>&1 | tail -3 && break
+    tool/sbin/apk.static --arch aarch64 --root root --no-cache --keys-dir "$PWD/root/etc/apk/keys" --repositories-file "$PWD/root/etc/apk/repositories" \
+        add --no-scripts alpine-base bash e2fsprogs dosfstools f2fs-tools util-linux evtest htop nano less file \
+        dropbear wpa_supplicant iw alsa-utils curl bluez bluez-deprecated 2>&1 | tail -3 && break
     [ $i -lt 4 ]
 done
+grep -q ^messagebus: root/etc/passwd || { echo 'messagebus:x:100:101:messagebus:/dev/null:/sbin/nologin' >> root/etc/passwd; echo 'messagebus:x:101:' >> root/etc/group; }
 
 # What the packages' own scripts would have done; those need the other machine.
 r="$PWD/root"
@@ -64,10 +68,18 @@ done
 sleep 60
 I
 tr -d '\r' < "$here/usb-net.sh" > "$r/usr/local/sbin/usb-net"
-tr -d '\r' < "$here/wifi.sh" > "$r/usr/local/sbin/wifi"
+for t in wifi sound bluetooth; do tr -d '\r' < "$here/$t.sh" > "$r/usr/local/sbin/$t"; done
+f="$(ls "$out"/../rgslide-linux/third_party/mu300-linux/tools/bt-init/mu300-bt-init.c 2>/dev/null || true)" # writes the chip's Bluetooth settings
+[ -z "$f" ] || aarch64-linux-gnu-gcc -static -O2 -s "$f" -o "$r/usr/local/sbin/bt-init"
+cat > "$r/etc/asound.conf" <<'I'
+# the sound hardware stalls with large periods
+pcm.!default { type plug; slave.pcm "mix" }
+pcm.mix { type dmix; ipc_key 1024; slave { pcm "hw:0,1"; format S16_LE; rate 48000; channels 2; period_size 1024; periods 4 } }
+ctl.!default { type hw; card 0 }
+I
 aarch64-linux-gnu-gcc -static -O2 -s -Wall "$here/cube-lp.c" -o "$r/usr/local/sbin/cube-lp"
 mkdir -p "$r/lib/modules/cube" # from scripts/build.sh, if it has run
-for m in wcn_bsp sprd_wlan_combo; do f="$(find "$out/../out/modules" -name "$m.ko" 2>/dev/null | head -1)"; [ -z "$f" ] || cp "$f" "$r/lib/modules/cube/"; done
+find "$out/../out/modules" -name "*.ko" -exec cp {} "$r/lib/modules/cube/" \; 2>/dev/null || true
 chmod 0755 "$r"/usr/local/sbin/*
 cat > "$r/etc/motd" <<'I'
 
