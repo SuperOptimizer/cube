@@ -64,6 +64,15 @@ started again; and playback stalls with large periods, 1024 frames are fine.
 Do not read `/sys/kernel/debug/clk/clk_summary`: it touches blocks without power
 and stops the device too.
 
+`fan` says what the fan does; `fan off`, `fan full`, `fan 128` and `fan auto` change
+it. By itself it goes on at 55 degrees and off under 48. From 75 degrees on it runs at
+full speed whatever was asked for. The kernel starts it at full speed, so a system
+without `fan run` has a loud fan and not a hot chip.
+
+The kernel slows the processors from 85 degrees on and switches off at 110. To try this
+without heating anything, write millidegrees to
+`/sys/module/sprd_virtual_thermal/parameters/add`; more than 110 in all switches off.
+
 ## Turning it off
 
 The PMIC's forced power-off is set to two keys: hold **Power and Volume Up**.

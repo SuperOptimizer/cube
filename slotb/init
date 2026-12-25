@@ -28,6 +28,7 @@ power_key() {
     done
 }
 power_key & helpers=$!
+[ -x /bin/fan ] && { fan run & helpers="$helpers $!"; } # until then it runs at full speed
 
 i=0
 while [ -z "$(ls /sys/class/udc 2>/dev/null)" ] && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done

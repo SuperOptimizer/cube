@@ -46,6 +46,7 @@ cat > "$r/etc/inittab" <<'I'
 tty1::respawn:/bin/login -f root
 ttyGS0::respawn:/usr/local/sbin/usb-shell
 ::respawn:/usr/local/sbin/power-key
+::respawn:/usr/local/sbin/fan run
 ::once:/usr/local/sbin/usb-net
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/sbin/openrc shutdown
@@ -68,7 +69,7 @@ done
 sleep 60
 I
 tr -d '\r' < "$here/usb-net.sh" > "$r/usr/local/sbin/usb-net"
-for t in wifi sound bluetooth; do tr -d '\r' < "$here/$t.sh" > "$r/usr/local/sbin/$t"; done
+for t in wifi sound bluetooth fan; do tr -d '\r' < "$here/$t.sh" > "$r/usr/local/sbin/$t"; done
 f="$(ls "$out"/../rgslide-linux/third_party/mu300-linux/tools/bt-init/mu300-bt-init.c 2>/dev/null || true)" # writes the chip's Bluetooth settings
 [ -z "$f" ] || aarch64-linux-gnu-gcc -static -O2 -s "$f" -o "$r/usr/local/sbin/bt-init"
 cat > "$r/etc/asound.conf" <<'I'

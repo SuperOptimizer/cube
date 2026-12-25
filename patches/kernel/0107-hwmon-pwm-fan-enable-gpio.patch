@@ -1,0 +1,49 @@
+Subject: hwmon: (pwm-fan) switch the "enable" GPIO of the Unisoc vendor binding
+
+Without it the fan of the RG Cube has no power, whatever the PWM says.
+
+--- a/drivers/hwmon/pwm-fan.c	2026-12-25 17:05:22.641652231 -0600
++++ b/drivers/hwmon/pwm-fan.c	2026-12-25 17:05:22.652906775 -0600
+@@ -8,6 +8,7 @@
+  */
+ 
+ #include <linux/delay.h>
++#include <linux/gpio/consumer.h>
+ #include <linux/hwmon.h>
+ #include <linux/interrupt.h>
+ #include <linux/mod_devicetable.h>
+@@ -43,6 +44,7 @@
+ 	struct pwm_device *pwm;
+ 	struct pwm_state pwm_state;
+ 	struct regulator *reg_en;
++	struct gpio_desc *en_gpio;	/* "enable-gpios", Unisoc vendor trees */
+ 	enum pwm_fan_enable_mode enable_mode;
+ 	bool regulator_enabled;
+ 	bool enabled;
+@@ -163,6 +165,7 @@
+ 		goto disable_regulator;
+ 	}
+ 
++	gpiod_set_value_cansleep(ctx->en_gpio, 1);
+ 	ctx->enabled = true;
+ 
+ 	return 0;
+@@ -194,6 +197,7 @@
+ 		return ret;
+ 	}
+ 
++	gpiod_set_value_cansleep(ctx->en_gpio, 0);
+ 	pwm_fan_switch_power(ctx, enable_regulator);
+ 
+ 	ctx->enabled = false;
+@@ -536,6 +540,10 @@
+ 		ctx->reg_en = NULL;
+ 	}
+ 
++	ctx->en_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_LOW);
++	if (IS_ERR(ctx->en_gpio))
++		return dev_err_probe(dev, PTR_ERR(ctx->en_gpio), "Could not get enable GPIO\n");
++
+ 	pwm_init_state(ctx->pwm, &ctx->pwm_state);
+ 
+ 	/*

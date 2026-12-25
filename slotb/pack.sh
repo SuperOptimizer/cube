@@ -7,6 +7,7 @@ mkdir -p "$s/r"/{bin,dev,proc,sys,tmp,run,config,mnt,lib/modules}
 install -m 0755 "$UPSTREAM/third_party/busybox-aarch64/busybox" "$s/r/bin/busybox"
 ln -s busybox "$s/r/bin/sh"
 tr -d '\r' < "$here/init" > "$s/r/init"; chmod 0755 "$s/r/init"
+tr -d '\r' < "$here/fan.sh" > "$s/r/bin/fan"; chmod 0755 "$s/r/bin/fan"
 f="$o/src/linux-$KV/lib/fonts/font_ter16x32.c"
 { echo "static const unsigned char font[] = {"; grep -E '^\s*0x[0-9a-fA-F]{2},' "$f"; echo "};"; } > "$s/font.h"
 for t in cube-menu cube-slot cube-kexec; do

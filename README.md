@@ -24,9 +24,11 @@ T820 handhelds, so this repo is only a small delta on top of
 | Panel | ST7703 (`lcd_st7703_qv040ynq_mipi_720x720`), 4-lane DSI, 60 Hz | `sprd-drm`, bootloader handoff, `patches/kernel/0101` | works, 720x720 at 60 Hz; mounted a quarter turn to the left |
 | Touch | Goodix GT9xx, i2c-3 `0x14` | mainline `goodix`, `patches/kernel/0102`, `0106` | works; reported in the coordinates of the turned panel |
 | Sticks, triggers | SPI microcontroller, 64-byte frames | upstream `rgslide_joypad`, `patches/upstream/0001` | work, directions and reach checked by hand |
-| Buttons | 18 GPIOs (`singleadc-joypad` node) | upstream `rgslide_joypad` | D-pad, A, Start, Select, stick clicks and Home (`KEY_BACK`) work; B, X, Y, L1, R1 not checked under Linux |
+| Buttons | 18 GPIOs (`singleadc-joypad` node) | upstream `rgslide_joypad` | all work; Home is `KEY_BACK` |
 | Backlight | PWM channel 0 | upstream | on; changing it not tried |
-| Fan | PWM channel 3, enable GPIO 121 | `pwm-fan` | detected, not tried |
+| Fan | PWM channel 3, enable GPIO 121 | `pwm-fan`, `patches/kernel/0107`, `slotb/fan.sh` | works, by temperature |
+| Temperature limits | `soc-thmzone`, a virtual sensor | `patches/kernel/0108` | processors slowed at 85 °C (tried under load); switching off at 110 °C not tried |
+| Vibration | UMP9620 `0x2390` | upstream | works |
 | GPU | Mali-G57 | Panfrost | the driver loads and has run a test job; OpenGL not tried |
 | Wi-Fi, Bluetooth | Marlin3-Lite over SDIO | upstream modules, `slotb/wifi.sh`, `slotb/bluetooth.sh` | both scan; joining and pairing not tried |
 | Sound | AGDSP, UMP9620 codec | upstream modules, `slotb/sound.sh` | speakers work; headphones and microphone not tried |

@@ -1,0 +1,139 @@
+Subject: thermal: the virtual sensor of Unisoc vendor device trees
+
+Gives soc-thmzone its sensor: processors slowed at 85 degrees, off at 110.
+
+diff -uNr a/drivers/thermal/Kconfig b/drivers/thermal/Kconfig
+--- a/drivers/thermal/Kconfig	2026-12-25 17:12:48.400046527 -0600
++++ b/drivers/thermal/Kconfig	2026-12-25 17:12:48.423717589 -0600
+@@ -530,6 +530,13 @@
+ 	depends on ARCH_SPRD || COMPILE_TEST
+ 	depends on HAS_IOMEM && NVMEM && THERMAL_OF
+ 
++config SPRD_VIRTUAL_THERMAL
++	bool "Unisoc virtual thermal sensor"
++	depends on THERMAL_OF
++	help
++	  The hottest of several zones, for the zone that holds the limits of
++	  the SoC in Unisoc vendor device trees.
++
+ config SPRD_CPU_HOTPLUG_COOLING
+ 	tristate "Unisoc CPU hotplug cooling"
+ 	depends on THERMAL_OF && HOTPLUG_CPU && CPU_FREQ && OF
+diff -uNr a/drivers/thermal/Makefile b/drivers/thermal/Makefile
+--- a/drivers/thermal/Makefile	2026-12-25 17:12:48.400098539 -0600
++++ b/drivers/thermal/Makefile	2026-12-25 17:12:48.423829408 -0600
+@@ -70,4 +70,5 @@
+ obj-$(CONFIG_THERMAL_CORE_TESTING)	+= testing/
+ obj-$(CONFIG_SPRD_UMP96XX_TSENSOR) += sprd_ump96xx_tsensor.o
+ obj-$(CONFIG_SPRD_THERMAL_R5P0) += sprd_thermal_r5p0.o
++obj-$(CONFIG_SPRD_VIRTUAL_THERMAL) += sprd_virtual_thermal.o
+ obj-$(CONFIG_SPRD_CPU_HOTPLUG_COOLING) += sprd_cpu_hotplug_cooling.o
+diff -uNr a/drivers/thermal/sprd_virtual_thermal.c b/drivers/thermal/sprd_virtual_thermal.c
+--- a/drivers/thermal/sprd_virtual_thermal.c	1969-12-31 18:00:00.000000000 -0600
++++ b/drivers/thermal/sprd_virtual_thermal.c	2026-12-25 17:12:48.405097652 -0600
+@@ -0,0 +1,105 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * The "virtual-thermal" sensor of Unisoc vendor device trees: the hottest of the thermal zones that its
++ * thmzone-cells name. The zone that uses it (soc-thmzone) holds the trips and cooling maps of the SoC; without
++ * a sensor for it there is nothing that slows the processors down or switches the device off when it is too hot.
++ */
++#include <linux/limits.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/slab.h>
++#include <linux/thermal.h>
++#include <linux/workqueue.h>
++
++#define MAX_ZONES	16
++#define MAX_TRIES	30
++
++static unsigned int add;
++module_param(add, uint, 0600);
++MODULE_PARM_DESC(add, "millidegrees added to what the sensors say, to test the limits");
++
++struct virt_thermal {
++	struct device *dev;
++	struct delayed_work work;
++	struct thermal_zone_device *in[MAX_ZONES];
++	int tries;
++};
++
++static int virt_thermal_get_temp(struct thermal_zone_device *tz, int *temp)
++{
++	struct virt_thermal *vt = thermal_zone_device_priv(tz);
++	int i, t, max = INT_MIN;
++
++	for (i = 0; i < MAX_ZONES; i++)
++		if (vt->in[i] && !thermal_zone_get_temp(vt->in[i], &t))
++			max = max(max, t);
++	if (max == INT_MIN)
++		return -EAGAIN;
++	*temp = max + (int)min(add, 150000U);
++	return 0;
++}
++
++static const struct thermal_zone_device_ops virt_thermal_ops = {
++	.get_temp = virt_thermal_get_temp,
++};
++
++/* The zones come from other drivers, in any order: look until all are there, and in the end take what is. */
++static void virt_thermal_look(struct work_struct *work)
++{
++	struct virt_thermal *vt = container_of(to_delayed_work(work), struct virt_thermal, work);
++	struct thermal_zone_device *tz;
++	struct device_node *np;
++	int i, want = 0, have = 0;
++
++	for (i = 0; i < MAX_ZONES; i++) {
++		np = of_parse_phandle(vt->dev->of_node, "thmzone-cells", i);
++		if (!np)
++			break;
++		want++;
++		if (!vt->in[i]) {
++			tz = thermal_zone_get_zone_by_name(np->name);
++			if (!IS_ERR(tz))
++				vt->in[i] = tz;
++		}
++		have += !!vt->in[i];
++		of_node_put(np);
++	}
++	if (have < want && ++vt->tries < MAX_TRIES) {
++		schedule_delayed_work(&vt->work, HZ);
++		return;
++	}
++	tz = devm_thermal_of_zone_register(vt->dev, 0, vt, &virt_thermal_ops);
++	if (!have || IS_ERR(tz))
++		dev_err(vt->dev, "no temperature limits: %d of %d zones, %ld\n", have, want, IS_ERR(tz) ? PTR_ERR(tz) : 0);
++	else
++		dev_info(vt->dev, "%s: the hottest of %d of %d zones\n", thermal_zone_device_type(tz), have, want);
++}
++
++static int virt_thermal_probe(struct platform_device *pdev)
++{
++	struct virt_thermal *vt = devm_kzalloc(&pdev->dev, sizeof(*vt), GFP_KERNEL);
++
++	if (!vt)
++		return -ENOMEM;
++	vt->dev = &pdev->dev;
++	INIT_DELAYED_WORK(&vt->work, virt_thermal_look);
++	schedule_delayed_work(&vt->work, 0);
++	return 0;
++}
++
++static const struct of_device_id virt_thermal_match[] = {
++	{ .compatible = "virtual-thermal" },
++	{ }
++};
++
++/* built in only, and never unbound: the zones it looks at must not go away under it */
++static struct platform_driver virt_thermal_driver = {
++	.probe = virt_thermal_probe,
++	.driver = {
++		.name = "sprd-virtual-thermal",
++		.of_match_table = virt_thermal_match,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(virt_thermal_driver);
