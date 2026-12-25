@@ -1,0 +1,56 @@
+#!/bin/sh
+# Slot B's first program: a shell over USB, the display and the buttons, and a word on the screen. The boot menu is to start from here.
+# Mounts none of the device's storage by itself.
+/bin/busybox mkdir -p /proc /sys /dev /tmp /run /config /mnt
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox mount -t devtmpfs devtmpfs /dev 2>/dev/null
+/bin/busybox --install -s /bin
+export PATH=/bin HOME=/ TERM=vt100
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+mount -t debugfs debugfs /sys/kernel/debug
+mount -t pstore pstore /sys/fs/pstore
+log() { echo "cube-slotb: $*" > /dev/kmsg; }
+log "started"
+
+# A way out that needs nothing else to work: the power key restarts, and held for long it cuts the power
+# (by itself; the PMIC may be set to want volume up as well).
+for d in /sys/bus/platform/drivers/*7sreset*/*/; do
+    [ -w "$d/keypad_mode" ] && echo 1 > "$d/keypad_mode" && echo 0 > "$d/module_disable" && log "long press: threshold $(cat $d/threshold_time)"
+done
+power_key() {
+    for e in /sys/class/input/event*; do
+        [ "$(cat $e/device/name)" = gpio-keys ] || continue
+        while k=$(dd if=/dev/input/${e##*/} bs=24 count=1 2>/dev/null | hexdump -v -e '12/2 "%04x "') && [ -n "$k" ]; do
+            case "$k" in *"0001 0074 0001 0000"*) log "power key: restarting"; sync; reboot -f;; esac
+        done
+    done
+}
+power_key &
+
+i=0
+while [ -z "$(ls /sys/class/udc 2>/dev/null)" ] && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
+for r in /sys/class/usb_role/*/role; do [ -w "$r" ] && echo device > "$r"; done
+udc=$(ls /sys/class/udc | head -n 1)
+if [ -n "$udc" ]; then
+    mount -t configfs configfs /config
+    g=/config/usb_gadget/cube
+    mkdir -p $g/strings/0x409 $g/configs/c.1/strings/0x409 $g/functions/acm.GS0
+    echo 0x1d6b > $g/idVendor; echo 0x0104 > $g/idProduct
+    echo "RG Cube slot B" > $g/strings/0x409/product
+    echo "cube" > $g/strings/0x409/manufacturer
+    echo "slotb" > $g/strings/0x409/serialnumber
+    ln -s $g/functions/acm.GS0 $g/configs/c.1/
+    echo "$udc" > $g/UDC && log "usb serial on $udc"
+else
+    # without USB nobody can look: back round, until the bootloader has had enough and starts slot A
+    log "no usb controller; restarting"; sync; sleep 1; reboot -f
+fi
+# a shell for whoever has the cable; no password, there is nothing here to protect
+(while :; do setsid sh -c 'exec sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1'; sleep 1; done) &
+
+for m in $(cat /lib/modules/order); do insmod /lib/modules/$m.ko 2>/dev/null || log "module $m did not load"; done
+log "modules done"
+setsid cube-menu -m "RG Cube slot B: shell on USB" </dev/null 2>/dev/kmsg &
+while :; do sleep 60; done

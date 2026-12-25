@@ -1,0 +1,34 @@
+# Slot B
+
+Android stays in slot A. Our kernel goes into `boot_b`; the other slot B
+partitions are the same as slot A's on stock V1.11.
+
+## Trying an image once
+
+`misc` holds the slot settings at offset 2048 (Android's `bootloader_control`,
+CRC-32 in its last four bytes). With slot B at priority 15, 2 tries and not
+successful, and slot A at priority 14 and successful, the bootloader starts slot
+B once and goes back to Android at the next restart. Tested twice.
+
+    fastboot flash boot_b slotb.img
+    fastboot flash misc misc-b-once.img   # made from the device's own misc
+    fastboot reboot
+
+Use platform-tools r34. Version 37 first tries to fetch `super`, which this
+bootloader cannot do, and gives up.
+
+## Turning it off
+
+The PMIC's forced power-off is set to two keys: hold **Power and Volume Up**.
+Power alone does nothing until `slotb/init` has set `keypad_mode` to 1 (that
+Power alone works after this has not been tried yet).
+
+## Getting in
+
+`slotb.img` shows up as a USB serial port with a root shell and no password.
+Upstream's rescue image asks for a login that does not exist.
+
+## Controllers
+
+`22210000.sdio` (`mmc1`) is the microSD slot, by its card-detect GPIO.
+`22220000.sdio` (`mmc2`) logs "Got command interrupt" errors while nothing drives it.

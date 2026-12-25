@@ -3,9 +3,10 @@
 Work-in-progress port of mainline Linux 6.18 to the Anbernic RG Cube
 (Unisoc T820 / UMS9620, `ums9620_2h10`).
 
-**Status: the kernel and boot images build. Nothing here has been booted on a
-Cube yet.** `fastboot boot` is ignored by the stock bootloader, so a first test
-needs a flashed slot.
+**Status: boots on a retail RG Cube (first boot 2026-12-25), from
+slot B, with Android left in slot A.** The display, D-pad, battery gauge, internal
+storage and a USB shell work. A boot menu runs on the screen; it does not start
+other systems yet, and there is no installable Linux system yet.
 
 The Cube shares its SoC, PMIC, Wi-Fi and stick controller with other Anbernic
 T820 handhelds, so this repo is only a small delta on top of
@@ -16,15 +17,17 @@ T820 handhelds, so this repo is only a small delta on top of
 
 | Part | RG Cube | Driver | State |
 |---|---|---|---|
-| Panel | ST7703 (`lcd_st7703_qv040ynq_mipi_720x720`), 4-lane DSI, 60 Hz | `sprd-drm`, bootloader handoff, `patches/kernel/0101` | untested |
-| Touch | Goodix GT9xx, i2c-3 `0x14` | mainline `goodix`, `patches/kernel/0102` | untested |
-| Sticks, triggers | SPI microcontroller, 64-byte frames | upstream `rgslide_joypad`, `patches/upstream/0001` | protocol matched against the stock driver, untested |
-| Buttons | 18 GPIOs (`singleadc-joypad` node) | upstream `rgslide_joypad` | untested |
-| Backlight | PWM channel 0 | upstream | untested |
-| Fan | PWM channel 3, enable GPIO 121 | `pwm-fan` | untested |
+| Panel | ST7703 (`lcd_st7703_qv040ynq_mipi_720x720`), 4-lane DSI, 60 Hz | `sprd-drm`, bootloader handoff, `patches/kernel/0101` | works, 720x720 at 60 Hz; mounted a quarter turn to the left |
+| Touch | Goodix GT9xx, i2c-3 `0x14` | mainline `goodix`, `patches/kernel/0102` | detected, not tried |
+| Sticks, triggers | SPI microcontroller, 64-byte frames | upstream `rgslide_joypad`, `patches/upstream/0001` | sends data, axes not checked |
+| Buttons | 18 GPIOs (`singleadc-joypad` node) | upstream `rgslide_joypad` | D-pad works, others not checked |
+| Backlight | PWM channel 0 | upstream | on; changing it not tried |
+| Fan | PWM channel 3, enable GPIO 121 | `pwm-fan` | detected, not tried |
 | GPU | Mali-G57 | Panfrost | untested |
 | Wi-Fi, Bluetooth | Marlin3-Lite over SDIO | upstream modules | untested |
-| Storage | UFS | upstream | untested |
+| Storage | UFS | upstream | detected, partitions listed; reading and writing not tried |
+| Battery, charger | UMP9620 gauge, AW32257 | upstream | level and charging state reported |
+| microSD | `22210000.sdio` | upstream | detected, no card tried |
 | Stick LEDs | driven through the stick controller | none yet | not started |
 
 See [docs/hardware.md](docs/hardware.md) for how each of these was established.
@@ -43,6 +46,8 @@ sudo apt-get install build-essential gcc-aarch64-linux-gnu bc bison flex \
 Output goes to `~/cube-work/out` (override with `CUBE_WORK`):
 
 - `boot-rescue.img`: kernel plus a RAM-only shell over USB. Never mounts storage.
+- `slotb/pack.sh OUT.img` then makes the slot B image: our own startup script,
+  a shell on the USB serial port without a password, and the display and button drivers.
 - `boot.img`: boots a root filesystem from `userdata`. **Do not use this with
   Android installed**; it needs `userdata` replaced first.
 
