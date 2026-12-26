@@ -167,8 +167,8 @@ and discs, but it is experimental, and has no system menu and no modules or font
 With several, choose one in the core options ("BIOS"); "auto" takes the first it finds.
 
 With a console's BIOS, "Load Core", "PlayStation 2" and "Start Core" lead to the console's own
-menu. Tried with versions 1.60 and 2.30 (USA): logos, first setup, browser, 60 frames a second,
-0.7 cores, 43 degrees. With 1.60 also: formatting a memory card, saving and loading a state, our
+menu. Tried with versions 1.60 and 2.30 (USA): logos, first setup, main menu. With 1.60 also: the
+browser (60 frames a second, 0.7 cores, 43 degrees), formatting a memory card, saving and loading a state, our
 disc image, started directly and through the BIOS, and the development kit's pad example, which
 uses the pad driver in the BIOS. Cross is B on the Cube, Circle A.
 
