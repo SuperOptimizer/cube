@@ -1,5 +1,5 @@
 /* pad-mouse : the Cube's sticks and buttons as a mouse and a few keys, for the desktop. Home gives the pad back to
-   games, and takes it again.
+   games, and takes it again; so does "game" or "mouse", written to /run/pad-mouse.
    Left stick: pointer; right stick: wheel; A or R2: left button; B: right button; L2: middle button; D-pad: arrows;
    Y: Enter; X: the keyboard on the screen (runs desktop-keys); Start: the menu; Select: Escape; L1, R1: previous, next window. */
 #include <dirent.h>
@@ -22,10 +22,18 @@ static const struct { int from, to[2]; } key[] = {
     {BTN_DPAD_LEFT, {KEY_LEFT}}, {BTN_DPAD_RIGHT, {KEY_RIGHT}}, {BTN_SELECT, {KEY_ESC}}, {BTN_START, {KEY_LEFTMETA, KEY_SPACE}},
     {BTN_TL, {KEY_LEFTMETA, KEY_LEFT}}, {BTN_TR, {KEY_LEFTMETA, KEY_RIGHT}}};
 #define KEYS (sizeof key / sizeof *key)
+static int on = 1, pad = -1;
+static void take(int o)
+{
+    if (o == on) return;
+    on = o; ioctl(pad, EVIOCGRAB, on);
+    if (!on) { for (unsigned i = 0; i < KEYS; i++) for (int j = 0; j < 2; j++) if (key[i].to[j]) put(EV_KEY, key[i].to[j], 0); put(EV_KEY, BTN_MIDDLE, 0); sync_(); } /* what is held now, nobody would let go */
+}
 static float curve(int v, int max) { float f = (float)v / max, a = fabsf(f); if (a < .12f) return 0; a = (a - .12f) / .88f; return copysignf(a * a, f); }
 int main(int argc, char **argv) /* (a device of another name: as the argument) */
 {
-    int pad = argc > 1 ? open(argv[1], O_RDONLY | O_NONBLOCK | O_CLOEXEC) : -1; char p[300], n[80];
+    if (argc > 1) pad = open(argv[1], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    char p[300], n[80];
     DIR *d = opendir("/dev/input"); struct dirent *e;
     while (d && pad < 0 && (e = readdir(d))) {
         if (strncmp(e->d_name, "event", 5)) continue;
@@ -41,11 +49,13 @@ int main(int argc, char **argv) /* (a device of another name: as the argument) *
     for (int i = 0; i < 6; i++) ioctl(ui, UI_SET_RELBIT, rel[i]);
     struct uinput_setup s = {.id = {.bustype = BUS_VIRTUAL, .vendor = 1, .product = 1}, .name = "RG Cube pad mouse"};
     if (ioctl(ui, UI_DEV_SETUP, &s) || ioctl(ui, UI_DEV_CREATE)) return perror("pad-mouse: create"), 1;
-    int on = 1, ax[6] = {0}, lt = 0, rt = 0; float x = 0, y = 0, w = 0, hw = 0;
+    int say = open("/run/pad-mouse", O_RDWR | O_NONBLOCK | O_CLOEXEC); /* a fifo, if desktop.sh made it */
+    int ax[6] = {0}, lt = 0, rt = 0; float x = 0, y = 0, w = 0, hw = 0;
     ioctl(pad, EVIOCGRAB, 1);
     for (;;) {
         int moving = on && (curve(ax[0], 16384) || curve(ax[1], 16384) || curve(ax[3], 16384) || curve(ax[4], 16384));
-        struct pollfd q = {pad, POLLIN, 0}; poll(&q, 1, moving ? 8 : -1); if (q.revents & (POLLERR | POLLHUP)) return 1;
+        struct pollfd q[2] = {{pad, POLLIN, 0}, {say, POLLIN, 0}}; poll(q, 2, moving ? 8 : -1); if (q[0].revents & (POLLERR | POLLHUP)) return 1;
+        if (q[1].revents & POLLIN) { char c[64]; if (read(say, c, sizeof c) > 0) take(*c != 'g'); }
         struct input_event v; int any = 0;
         while (read(pad, &v, sizeof v) == sizeof v) {
             if (v.type == EV_ABS && v.code < 6) {
@@ -54,7 +64,7 @@ int main(int argc, char **argv) /* (a device of another name: as the argument) *
                 if (v.code == ABS_RZ && (v.value > 7000) != rt && on) put(EV_KEY, BTN_LEFT, rt = !rt), any = 1;
             }
             if (v.type != EV_KEY || v.value > 1) continue;
-            if (v.code == KEY_BACK && v.value) { on = !on; ioctl(pad, EVIOCGRAB, on); continue; }
+            if (v.code == KEY_BACK && v.value) { take(!on); lt = rt = 0; continue; }
             if (!on) continue;
             if (v.code == BTN_NORTH && v.value) { if (!fork()) { execl("/usr/local/bin/desktop-keys", "desktop-keys", (char *)0); _exit(1); } continue; }
             for (unsigned i = 0; i < KEYS; i++) if (v.code == key[i].from) {
@@ -71,6 +81,6 @@ int main(int argc, char **argv) /* (a device of another name: as the argument) *
             any |= i | j | k | l;
         }
         if (any) sync_();
-        if (moving && q.revents & POLLIN) usleep(6000); /* the pad reports faster than a pointer needs */
+        if (moving && q[0].revents & POLLIN) usleep(6000); /* the pad reports faster than a pointer needs */
     }
 }

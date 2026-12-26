@@ -87,6 +87,26 @@ pointer, right stick wheel, A left and B right button, X the keyboard, Start the
 D-pad and Y arrows and Enter, L1 and R1 the windows; Home gives the pad to a game and
 takes it back. The panel sits a quarter turn round, so the output is turned by 270.
 
+### Games
+
+`scripts/retroarch.sh` builds RetroArch as released, with only what the Cube uses (Wayland,
+OpenGL ES 3, ALSA, the pad), and `slotb/games/build.sh` adds 17 of Alpine's emulators:
+`$CUBE_WORK/games/games.tar.xz`, 11 MB. That does not fit into the slot B image beside the
+desktop, so it goes over the USB network for now, before the desktop is started:
+
+```sh
+xz -dc games.tar.xz | ssh root@CUBE 'tar -xf - -C /'
+```
+
+"Games" in the desktop's menu starts it, and the pad is the game's until it ends. A confirms
+and B goes back. Held with Select: X opens the menu, R1 saves, L1 loads, Start twice ends.
+Games go into `/home/cube/games`; like everything there, they and what they save are gone
+at the next restart.
+
+Tried on the Cube with a pretended pad: 2048, and free programs for the Game Boy, the GBA
+and the NES, at 60 frames a second with none dropped. The other emulators are not tried.
+There is no sound in games yet: nothing starts the sound hardware for them.
+
 ### The fan
 
 `fan` says what the fan does; `fan off`, `fan full`, `fan 128` and `fan auto` change
