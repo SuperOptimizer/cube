@@ -2,7 +2,7 @@
 # mesa.sh : OpenGL ES for the Alpine of slotb/ramroot.sh: Mesa as released, unchanged, with nothing in it but the
 # Panfrost driver (3 MB packed; Alpine's own needs LLVM and 50). Run slotb/ramroot.sh once before this one, for its apk,
 # and once after it. Makes $CUBE_WORK/mesa/gl.tar. On Ubuntu 26.04 it wants:
-#   clang lld llvm meson ninja-build glslang-tools python3-mako python3-yaml bison flex pkg-config
+#   clang lld llvm meson ninja-build glslang-tools python3-mako python3-yaml bison flex pkg-config libexpat1-dev
 #   llvm-21-dev libclang-21-dev libclc-21-dev libllvmspirvlib-21-dev spirv-tools-dev
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/env.sh"
@@ -12,20 +12,28 @@ W="$CUBE_WORK/mesa"; M="$W/mesa-$v"; Y="$W/sysroot"; T="$CUBE_WORK/ramroot"; mkd
 echo "$sum  mesa.tar.xz" | sha256sum -c --quiet
 [ -d "$M" ] || tar -xf mesa.tar.xz
 run() { local l=$1; shift; "$@" > "$l.log" 2>&1 || { tail -n 15 "$l.log"; echo "failed, see $W/$l.log" >&2; exit 1; }; }
-none="-Dbuildtype=release -Dplatforms= -Dvulkan-drivers= -Dglx=disabled -Dgles1=disabled -Dvideo-codecs="
+none="-Dbuildtype=release -Dvulkan-drivers= -Dglx=disabled -Dgles1=disabled -Dvideo-codecs="
 # what compiles the driver's own shaders, for this machine
 if [ ! -x host/bin/panfrost_compile ]; then
     printf "[binaries]\nllvm-config = '/usr/bin/llvm-config-21'\n" > native.ini; rm -rf bh
-    run bh meson setup bh "$M" --native-file native.ini --prefix "$W/host" $none -Dgallium-drivers= -Degl=disabled -Dgbm=disabled \
+    run bh meson setup bh "$M" --native-file native.ini --prefix "$W/host" $none -Dplatforms= -Dgallium-drivers= -Degl=disabled -Dgbm=disabled \
         -Dopengl=false -Dgles2=disabled -Dllvm=enabled -Dmesa-clc=enabled -Dinstall-mesa-clc=true -Dprecomp-compiler=enabled \
         -Dinstall-precomp-compiler=true -Dtools=panfrost
     run bhn ninja -C bh install
 fi
+# this one has to be as new as Alpine's library
+wv=1.26.0; wsum=64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3
+if [ ! -x host/bin/wayland-scanner ]; then
+    [ -s wayland.tar.xz ] || curl -fsSL -o wayland.tar.xz "https://gitlab.freedesktop.org/wayland/wayland/-/releases/$wv/downloads/wayland-$wv.tar.xz"
+    echo "$wsum  wayland.tar.xz" | sha256sum -c --quiet; tar -xf wayland.tar.xz; rm -rf bw
+    run bw meson setup bw "wayland-$wv" --prefix "$W/host" --libdir lib -Dlibraries=false -Dtests=false -Ddocumentation=false -Ddtd_validation=false
+    run bwn ninja -C bw install
+fi
 # Alpine's headers and libraries, for the Cube
-if [ ! -e "$Y/usr/lib/gcc" ]; then
+if [ ! -e "$Y/usr/lib/pkgconfig/wayland-client.pc" ]; then
     mkdir -p "$Y/etc/apk/keys"; cp "$T"/root/etc/apk/keys/* "$Y/etc/apk/keys/"; cp "$T/root/etc/apk/repositories" "$Y/etc/apk/"
     run apk "$T/tool/sbin/apk.static" --arch aarch64 --root "$Y" --initdb --usermode --no-scripts --no-cache --keys-dir "$Y/etc/apk/keys" \
-        --repositories-file "$Y/etc/apk/repositories" add musl-dev gcc g++ libdrm-dev zlib-dev linux-headers
+        --repositories-file "$Y/etc/apk/repositories" add musl-dev gcc g++ libdrm-dev zlib-dev linux-headers wayland-dev wayland-protocols
 fi
 mkdir -p wrap; for t in clang clang++; do
     printf '#!/bin/sh\nexec /usr/bin/%s --target=aarch64-alpine-linux-musl --sysroot=%s -fuse-ld=lld -Qunused-arguments "$@"\n' $t "$Y" > wrap/$t; chmod +x wrap/$t
@@ -47,8 +55,8 @@ cpu_family = 'aarch64'
 cpu = 'aarch64'
 endian = 'little'
 I
-export PATH="$W/host/bin:$PATH"; rm -rf bc inst
-run bc meson setup bc "$M" --cross-file cross.ini --prefix /usr --libdir lib $none -Db_ndebug=true -Dgallium-drivers=panfrost -Degl=enabled \
+export PATH="$W/host/bin:$PATH" PKG_CONFIG_PATH="$W/host/lib/pkgconfig"; rm -rf bc inst
+run bc meson setup bc "$M" --cross-file cross.ini --prefix /usr --libdir lib $none -Dplatforms=wayland -Db_ndebug=true -Dgallium-drivers=panfrost -Degl=enabled \
     -Dgbm=enabled -Dopengl=true -Dgles2=enabled -Dglvnd=disabled -Dllvm=disabled -Dmesa-clc=system -Dprecomp-compiler=system \
     -Dxmlconfig=disabled -Dzstd=disabled -Dlibunwind=disabled -Dvalgrind=disabled -Dlmsensors=disabled
 run bcn ninja -C bc

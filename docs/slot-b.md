@@ -67,6 +67,24 @@ and stops the device too.
 `glcube` shows a turning cube by OpenGL ES; the left stick turns it, Start ends it. It is
 there if `scripts/mesa.sh` has run before `slotb/ramroot.sh`.
 
+### The desktop
+
+`slotb/desktop/build.sh`, after `scripts/mesa.sh` and `slotb/ramroot.sh`, makes
+`$CUBE_WORK/desktop/desktop.tar`: labwc, a bar, a terminal, files, an editor, NetSurf and
+a keyboard for the screen. Wayland only, there is no Xwayland. It is 31 MB packed, too
+much for the slot B image as it is, so for now it goes over the USB network, into memory:
+
+```sh
+ssh root@CUBE 'tar -xf - -C /' < desktop.tar && ssh root@CUBE /usr/local/sbin/desktop
+```
+
+`desktop stop` ends it. The pad is the mouse (`slotb/desktop/pad-mouse.c`): left stick
+pointer, right stick wheel, A left and B right button, X the keyboard, Start the menu,
+D-pad and Y arrows and Enter, L1 and R1 the windows; Home gives the pad to a game and
+takes it back. The panel sits a quarter turn round, so the output is turned by 270.
+
+### The fan
+
 `fan` says what the fan does; `fan off`, `fan full`, `fan 128` and `fan auto` change
 it. By itself it goes on at 55 degrees and off under 48. From 75 degrees on it runs at
 full speed whatever was asked for. The kernel starts it at full speed, so a system

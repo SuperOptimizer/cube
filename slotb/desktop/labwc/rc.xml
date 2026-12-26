@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <core><gap>0</gap></core>
+  <theme>
+    <name>cube</name><cornerRadius>6</cornerRadius>
+    <titlebar><layout>icon:iconify,max,close</layout></titlebar>
+    <font><name>DejaVu Sans</name><size>13</size></font>
+  </theme>
+  <placement><policy>cascade</policy></placement>
+  <touch mapToOutput="DSI-1" mouseEmulation="no"/>
+  <libinput><device category="default"><accelProfile>flat</accelProfile></device></libinput>
+  <keyboard>
+    <default/>
+    <keybind key="W-space"><action name="ShowMenu" menu="root-menu"/></keybind>
+    <keybind key="W-Left"><action name="PreviousWindow"/></keybind>
+    <keybind key="W-Right"><action name="NextWindow"/></keybind>
+  </keyboard>
+  <mouse><default/></mouse>
+</labwc_config>

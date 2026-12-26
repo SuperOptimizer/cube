@@ -24,7 +24,7 @@ sed -i '/^f:s$/d' root/lib/apk/db/installed
 for i in 1 2 3 4; do
     tool/sbin/apk.static --arch aarch64 --root root --no-cache --keys-dir "$PWD/root/etc/apk/keys" --repositories-file "$PWD/root/etc/apk/repositories" \
         add --no-scripts alpine-base bash e2fsprogs dosfstools f2fs-tools util-linux evtest htop nano less file \
-        dropbear wpa_supplicant iw alsa-utils curl bluez bluez-deprecated libdrm libstdc++ zlib 2>&1 | tail -3 && break
+        dropbear wpa_supplicant iw alsa-utils curl bluez bluez-deprecated libdrm libstdc++ zlib wayland-libs-client wayland-libs-server 2>&1 | tail -3 && break
     [ $i -lt 4 ]
 done
 grep -q ^messagebus: root/etc/passwd || { echo 'messagebus:x:100:101:messagebus:/dev/null:/sbin/nologin' >> root/etc/passwd; echo 'messagebus:x:101:' >> root/etc/group; }

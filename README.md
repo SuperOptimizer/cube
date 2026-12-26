@@ -9,7 +9,8 @@ sound, battery gauge and a USB shell work. The boot menu switches back to Androi
 another kernel with kexec ([micros](https://github.com/SuperOptimizer/micros) has
 run that way), and it starts a small Alpine Linux that runs from memory, with a
 shell and a network over USB; Wi-Fi and Bluetooth
-work as far as tried (table below). Starting a Linux system from a microSD card is written but not
+work as far as tried (table below). `slotb/desktop` adds a small desktop to it, which
+is not in the slot B image yet. Starting a Linux system from a microSD card is written but not
 tried, and there is no installable Linux system yet.
 
 The Cube shares its SoC, PMIC, Wi-Fi and stick controller with other Anbernic

@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<openbox_menu>
+  <menu id="root-menu" label="">
+    <item label="Terminal"><action name="Execute" command="foot"/></item>
+    <item label="Files"><action name="Execute" command="pcmanfm"/></item>
+    <item label="Web browser"><action name="Execute" command="netsurf"/></item>
+    <item label="Text editor"><action name="Execute" command="mousepad"/></item>
+    <separator/>
+    <item label="Keyboard on the screen"><action name="Execute" command="desktop-keys"/></item>
+    <separator/>
+    <item label="End the desktop"><action name="Exit"/></item>
+  </menu>
+</openbox_menu>

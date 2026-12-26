@@ -1,0 +1,6 @@
+#!/bin/sh
+# desktop-keys : the keyboard on the screen, there or gone
+if pidof wvkbd-mobintl > /dev/null; then killall -RTMIN wvkbd-mobintl; else
+    [ "$(id -u)" = 0 ] && exec su -s /bin/sh cube -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 exec wvkbd-mobintl -L 260 --fn "DejaVu Sans 18"'
+    exec wvkbd-mobintl -L 260 --fn "DejaVu Sans 18"
+fi
