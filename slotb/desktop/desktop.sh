@@ -1,5 +1,6 @@
 #!/bin/sh
 # desktop : a desktop on the panel (labwc, Wayland), as the user "cube". "desktop stop" ends it.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 if [ "$1" = stop ]; then killall labwc pad-mouse 2>/dev/null; exit 0; fi
 pidof labwc > /dev/null && { echo "desktop: it is running"; exit 0; }
 [ -e /dev/uinput ] || insmod /lib/modules/cube/uinput.ko
