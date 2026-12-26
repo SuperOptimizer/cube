@@ -138,7 +138,8 @@ for a whole round. The last two use Nintendo's library, as commercial games do.
 Four commercial games, from their own cartridge images, silent, with the pretended pad: Ocarina
 of Time (a new file, outside, saved in the game and loaded after a restart), GoldenEye (in the
 Dam mission), Rogue Squadron (in its first mission) and Majora's Mask (the opening only). All
-draw as they should at 60 frames a second, about half a core, under 45 degrees, fan off.
+draw as they should; in their openings, where it was counted, at 60 frames a second, with about
+half a core, under 45 degrees, fan off.
 
 - The N64's A is the Cube's B and its B the Cube's Y, as RetroArch has it everywhere; Z is L2,
   the C buttons are the right stick.
@@ -194,15 +195,20 @@ translator for ARM64, and OpenGL ES 3.1. It needs no BIOS. Games go into
 6. The emulated processor gets the one fast core for itself.
 7. The Wii is set to 4:3, which fills more of a square screen. "Widescreen" in the core
    options is the other one.
+8. The translator: programs send their drawing commands through one address (the gather pipe),
+   a few bytes at a time. It wrote them directly if it knew the address when it translated;
+   with the address in a register, each write went through the memory management, 17 % of the
+   processor thread's time. Now the translated code looks for that address, and appends.
+9. Two flags that both threads stored over and over are stored only when they change.
 
 With 5, 6 and the instructions that these cores have (`-mcpu`), the title screen of Neverball
-went from 54 to 77 frames a second without the speed limit. That is also what to expect: this
-is a small game. **No commercial game has been tried**; light ones may run at full speed,
+went from 54 to 77 frames a second without the speed limit, and with 8 and 9 to 88. That is
+also what to expect: this is a small game. **No commercial game has been tried**; light ones may run at full speed,
 heavy ones will not.
 
 Tried with a pretended pad and the default settings:
 
-- Neverball (Wii), a level for two minutes: 60 frames a second, 1.5 cores, 45 to 55 degrees,
+- Neverball (Wii), a level for two minutes: 60 frames a second, 1.3 cores, up to 58 degrees,
   the fan at times. Saving, loading, reset and leaving work.
 - gl-117 and BillardGL (Wii): the console runs at its full 60 fields a second; gl-117 itself
   draws only about 20 frames in that time. Newo Zero (Wii): the start of a race.

@@ -1,0 +1,112 @@
+Subject: [PATCH 8/9] JitArm64: append to the gather pipe without a call
+
+Programs often keep the address of the pipe in a register, and then each
+store of a few bytes went through the MMU: 17 % of the time of the CPU
+thread in Neverball, which now makes 88 frames a second instead of 77.
+---
+ Source/Core/Core/PowerPC/JitArm64/Jit.h            |    2 +
+ .../Core/PowerPC/JitArm64/JitArm64_BackPatch.cpp   |   64 ++++++++++++++++++++
+ 2 files changed, 66 insertions(+)
+
+diff --git a/Source/Core/Core/PowerPC/JitArm64/Jit.h b/Source/Core/Core/PowerPC/JitArm64/Jit.h
+index ebbae02..de1d6f3 100644
+--- a/Source/Core/Core/PowerPC/JitArm64/Jit.h
++++ b/Source/Core/Core/PowerPC/JitArm64/Jit.h
+@@ -281,6 +281,8 @@ protected:
+                             BitSet32 fprs_to_push = BitSet32(0), bool emitting_routine = false);
+ 
+   // temp_gpr must be a valid register, but temp_fpr can be INVALID_REG.
++  void EmitGatherPipeAppend(u32 flags, Arm64Gen::ARM64Reg RS, Arm64Gen::ARM64Reg addr,
++                            BitSet32 gprs_in_use);
+   void FlushPPCStateBeforeSlowAccess(Arm64Gen::ARM64Reg temp_gpr, Arm64Gen::ARM64Reg temp_fpr);
+ 
+   // Loadstore routines
+diff --git a/Source/Core/Core/PowerPC/JitArm64/JitArm64_BackPatch.cpp b/Source/Core/Core/PowerPC/JitArm64/JitArm64_BackPatch.cpp
+index 9b50140..d5aa0ba 100644
+--- a/Source/Core/Core/PowerPC/JitArm64/JitArm64_BackPatch.cpp
++++ b/Source/Core/Core/PowerPC/JitArm64/JitArm64_BackPatch.cpp
+@@ -16,6 +16,7 @@
+ #include "Common/StringUtil.h"
+ #include "Common/Swap.h"
+ 
++#include "Core/HW/GPFifo.h"
+ #include "Core/PowerPC/Gekko.h"
+ #include "Core/PowerPC/JitArm64/Jit_Util.h"
+ #include "Core/PowerPC/JitArmCommon/BackPatch.h"
+@@ -167,6 +168,9 @@ void JitArm64::EmitBackpatchRoutine(u32 flags, MemAccessMode mode, ARM64Reg RS,
+             .fast_access_end = fast_access_end,
+             .slow_access_code = GetCodePtr(),
+         };
++
++        if (flags & BackPatchInfo::FLAG_STORE)
++          EmitGatherPipeAppend(flags, RS, addr, gprs_to_push);
+       }
+     }
+ 
+@@ -314,6 +318,66 @@ void JitArm64::EmitBackpatchRoutine(u32 flags, MemAccessMode mode, ARM64Reg RS,
+   }
+ }
+ 
++// Programs often keep the address of the write gather pipe in a register, so that it is not known when
++// the store is compiled, and all such stores end up in the slow access code. Nearly all of them only
++// add a few bytes to the pipe. Do that here, and leave to the slow access code whatever is not for
++// the pipe, and the store that fills it.
++void JitArm64::EmitGatherPipeAppend(u32 flags, ARM64Reg RS, ARM64Reg addr, BitSet32 gprs_in_use)
++{
++  constexpr u32 PIPE_ADDRESS = 0xCC008000;
++  if (!jo.optimizeGatherPipe || !m_mmu.IsOptimizableGatherPipeWrite(PIPE_ADDRESS))
++    return;
++
++  const u32 access_size = BackPatchInfo::GetFlagSize(flags);
++  const u32 access_bytes = access_size / 8;
++
++  BitSet32 free_gprs = CALLER_SAVED_GPRS & ~gprs_in_use & ~BitSet32{0, 1, 2, 18, 30};
++  free_gprs[DecodeReg(addr)] = false;
++  if (!(flags & BackPatchInfo::FLAG_FLOAT))
++    free_gprs[DecodeReg(RS)] = false;
++  if (free_gprs.Count() < 2)
++    return;
++
++  auto it = free_gprs.begin();
++  const ARM64Reg pipe = EncodeRegTo64(static_cast<ARM64Reg>(*it));
++  ++it;
++  const ARM64Reg limit = EncodeRegTo64(static_cast<ARM64Reg>(*it));
++
++  MOVI2R(EncodeRegTo32(limit), PIPE_ADDRESS >> 5);
++  CMP(EncodeRegTo32(limit), addr, ArithOption(addr, ShiftType::LSR, 5));
++  const FixupBranch not_the_pipe = B(CC_NEQ);
++
++  static_assert(PPCSTATE_OFF(gather_pipe_ptr) + 8 == PPCSTATE_OFF(gather_pipe_base_ptr));
++  LDP(IndexType::Signed, pipe, limit, PPC_REG, PPCSTATE_OFF(gather_pipe_ptr));
++  ADD(limit, limit, GPFifo::GATHER_PIPE_SIZE - access_bytes);
++  CMP(pipe, limit);
++  const FixupBranch fills_the_pipe = B(CC_CS);
++
++  if (flags & BackPatchInfo::FLAG_FLOAT)
++  {
++    const ARM64Reg temp = ByteswapBeforeStore(this, &m_float_emit, ARM64Reg::D0,
++                                              EncodeRegToDouble(RS), flags, true);
++    m_float_emit.STR(access_size, IndexType::Post, temp, pipe, access_bytes);
++  }
++  else
++  {
++    const ARM64Reg temp =
++        ByteswapBeforeStore(this, &m_float_emit, ARM64Reg::W1, RS, flags, true);
++    if (access_size == 32)
++      STR(IndexType::Post, temp, pipe, 4);
++    else if (access_size == 16)
++      STRH(IndexType::Post, temp, pipe, 2);
++    else
++      STRB(IndexType::Post, temp, pipe, 1);
++  }
++
++  STR(IndexType::Unsigned, pipe, PPC_REG, PPCSTATE_OFF(gather_pipe_ptr));
++  RET(ARM64Reg::X30);
++
++  SetJumpTarget(not_the_pipe);
++  SetJumpTarget(fills_the_pipe);
++}
++
+ void JitArm64::FlushPPCStateBeforeSlowAccess(ARM64Reg temp_gpr, ARM64Reg temp_fpr)
+ {
+   // PC is used by memory watchpoints (if enabled), profiling where to insert gather pipe

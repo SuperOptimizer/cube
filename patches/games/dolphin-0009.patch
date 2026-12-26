@@ -1,0 +1,59 @@
+Subject: [PATCH 9/9] CommandProcessor: store the watermark flags only when they change
+
+Both threads come by here all the time, and each store takes the cache line
+away from the other one.
+---
+ Source/Core/VideoCommon/CommandProcessor.cpp |   26 ++++++++++++++------------
+ 1 file changed, 14 insertions(+), 12 deletions(-)
+
+diff --git a/Source/Core/VideoCommon/CommandProcessor.cpp b/Source/Core/VideoCommon/CommandProcessor.cpp
+index 1dbf466..b490706 100644
+--- a/Source/Core/VideoCommon/CommandProcessor.cpp
++++ b/Source/Core/VideoCommon/CommandProcessor.cpp
+@@ -439,6 +439,14 @@ bool CommandProcessorManager::IsInterruptWaiting() const
+   return m_interrupt_waiting.IsSet();
+ }
+ 
++// The CPU thread and the GPU thread both come by here all the time. A store takes the cache line away
++// from the other one, even if the value stays the same.
++static void StoreIfChanged(std::atomic<u32>& flag, u32 value)
++{
++  if (flag.load(std::memory_order_relaxed) != value)
++    flag.store(value, std::memory_order_relaxed);
++}
++
+ void CommandProcessorManager::SetCPStatusFromGPU()
+ {
+   // breakpoint
+@@ -476,12 +484,9 @@ void CommandProcessorManager::SetCPStatusFromGPU()
+   }
+ 
+   // overflow & underflow check
+-  m_fifo.bFF_HiWatermark.store(
+-      (m_fifo.CPReadWriteDistance.load(std::memory_order_relaxed) > m_fifo.CPHiWatermark),
+-      std::memory_order_relaxed);
+-  m_fifo.bFF_LoWatermark.store(
+-      (m_fifo.CPReadWriteDistance.load(std::memory_order_relaxed) < m_fifo.CPLoWatermark),
+-      std::memory_order_relaxed);
++  const u32 distance = m_fifo.CPReadWriteDistance.load(std::memory_order_relaxed);
++  StoreIfChanged(m_fifo.bFF_HiWatermark, distance > m_fifo.CPHiWatermark);
++  StoreIfChanged(m_fifo.bFF_LoWatermark, distance < m_fifo.CPLoWatermark);
+ 
+   bool bpInt = m_fifo.bFF_Breakpoint.load(std::memory_order_relaxed) &&
+                m_fifo.bFF_BPInt.load(std::memory_order_relaxed);
+@@ -514,12 +519,9 @@ void CommandProcessorManager::SetCPStatusFromGPU()
+ void CommandProcessorManager::SetCPStatusFromCPU()
+ {
+   // overflow & underflow check
+-  m_fifo.bFF_HiWatermark.store(
+-      (m_fifo.CPReadWriteDistance.load(std::memory_order_relaxed) > m_fifo.CPHiWatermark),
+-      std::memory_order_relaxed);
+-  m_fifo.bFF_LoWatermark.store(
+-      (m_fifo.CPReadWriteDistance.load(std::memory_order_relaxed) < m_fifo.CPLoWatermark),
+-      std::memory_order_relaxed);
++  const u32 distance = m_fifo.CPReadWriteDistance.load(std::memory_order_relaxed);
++  StoreIfChanged(m_fifo.bFF_HiWatermark, distance > m_fifo.CPHiWatermark);
++  StoreIfChanged(m_fifo.bFF_LoWatermark, distance < m_fifo.CPLoWatermark);
+ 
+   bool bpInt = m_fifo.bFF_Breakpoint.load(std::memory_order_relaxed) &&
+                m_fifo.bFF_BPInt.load(std::memory_order_relaxed);
