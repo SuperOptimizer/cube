@@ -56,5 +56,22 @@ ps2() { # ARMSX2: PCSX2 with translators for ARM64, on OpenGL ES 3.1 (Mesa has n
     run ps2bios make CC="$(command -v clang-23 || echo clang) -Wno-unknown-warning-option -Wno-error=unsequenced-volatile"
     mkdir -p "$G/cores/bios"; cp build/OpenPS2BIOS.bin LICENSE "$G/cores/bios/"
 }
-for c in ${*:-n64 ps2}; do (cd "$G"; $c); done
+gc() { # Dolphin: GameCube and Wii, with its translator for ARM64, on OpenGL ES 3.1. No BIOS needed. "gc" is also the name of its directory.
+    get gc 28d9a231d98ebafd5f75bb5c5842bc2ac1796f55 https://github.com/libretro/dolphin.git; cd "$d"; git reset -q --hard
+    local p; for p in $(git config -f .gitmodules --get-regexp '\.path$' | cut -d' ' -f2 | grep -vE 'Externals/(Qt|FFmpeg-bin|libadrenotools|wil|gtest)$'); do
+        [ -e "$p/.git" ] || run gcsub git submodule update --init --depth 1 -- "$p"; done
+    for p in "$here"/../patches/games/dolphin-*.patch; do tr -d '\r' < "$p" | git apply; done
+    sed -i 's/HAVE_ARCH_ARMV8 .*)/HAVE_ARCH_ARMV8 -mcpu=cortex-a55)/' CMakeLists.txt # its counters between threads: one instruction each instead of a call
+    { printf 'set(CMAKE_SYSTEM_NAME Linux)\nset(CMAKE_SYSTEM_PROCESSOR aarch64)\nset(CMAKE_C_COMPILER %s/wrap/clang)\nset(CMAKE_CXX_COMPILER %s/wrap/clang++)\nset(PKG_CONFIG_EXECUTABLE %s/pkg-config)\n' "$M" "$M" "$G"
+      for p in ar ranlib nm; do echo "set(CMAKE_${p^^} $(command -v llvm-$p))"; done; echo "set(CMAKE_FIND_ROOT_PATH $M/sysroot $M/inst)"; echo "set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)"
+      for p in LIBRARY INCLUDE PACKAGE; do echo "set(CMAKE_FIND_ROOT_PATH_MODE_$p ONLY)"; done; } > "$G/gc.cmake"
+    local f="-I$M/inst/usr/include -mtune=cortex-a76 -Wno-everything -DSKIP_KDSCHEDULER_TIMER_THREAD"; rm -rf build # (that: not calling the Wii's dead online service by itself)
+    run gc cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$G/gc.cmake" -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON -DUSE_SYSTEM_LIBS=OFF -DENABLE_VULKAN=OFF \
+        -DENABLE_X11=OFF -DUSE_MGBA=OFF -DENABLE_LTO=ON -DCMAKE_C_FLAGS="$f" -DCMAKE_CXX_FLAGS="$f"
+    run gc ninja -C build dolphin_libretro
+    llvm-strip -o "$G/cores/dolphin_libretro.so" build/dolphin_libretro.so
+    # its own data: settings per game, fonts, and so on
+    rm -rf "$G/cores/dolphin-emu"; mkdir -p "$G/cores/dolphin-emu"; tar -cf - -C Data --exclude='Sys/Themes' --exclude='Sys/wiitdb-[a-df-z]*' Sys | tar -xf - -C "$G/cores/dolphin-emu"; cp COPYING "$G/cores/dolphin-emu/"
+}
+for c in ${*:-n64 ps2 gc}; do (cd "$G"; $c); done
 for f in "$G"/cores/*.so; do ls -l "$f"; readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' '; echo; done

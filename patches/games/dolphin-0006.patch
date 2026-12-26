@@ -1,0 +1,169 @@
+Subject: [PATCH 6/7] libretro: give the CPU thread the fastest core, if there
+ is just one
+
+---
+ Source/Core/Core/Core.cpp                     |  7 ++
+ Source/Core/DolphinLibretro/Boot.cpp          |  2 +
+ .../Core/DolphinLibretro/Common/Globals.cpp   | 70 +++++++++++++++++++
+ Source/Core/DolphinLibretro/Common/Globals.h  |  9 +++
+ Source/Core/DolphinLibretro/Main.cpp          |  2 +
+ 5 files changed, 90 insertions(+)
+
+diff --git a/Source/Core/Core/Core.cpp b/Source/Core/Core/Core.cpp
+index a196632..bd71c0a 100644
+--- a/Source/Core/Core/Core.cpp
++++ b/Source/Core/Core/Core.cpp
+@@ -91,6 +91,10 @@
+ #include "VideoCommon/VideoBackendBase.h"
+ #include "VideoCommon/VideoEvents.h"
+ 
++#ifdef __LIBRETRO__
++#include "DolphinLibretro/Common/Globals.h"
++#endif
++
+ namespace Core
+ {
+ static bool s_wants_determinism;
+@@ -412,6 +416,9 @@ static void CpuThread(Core::System& system, const std::optional<std::string> sav
+   // dont enter the blocking loop if in single core mode
+   if (!system.IsDualCoreMode())
+     return;
++#endif
++#ifdef __LIBRETRO__
++  Libretro::Cores::TakeFastest();
+ #endif
+   // Enter CPU run loop. When we leave it - we are done.
+   system.GetCPU().Run();
+diff --git a/Source/Core/DolphinLibretro/Boot.cpp b/Source/Core/DolphinLibretro/Boot.cpp
+index 1940d4a..20935d4 100644
+--- a/Source/Core/DolphinLibretro/Boot.cpp
++++ b/Source/Core/DolphinLibretro/Boot.cpp
+@@ -909,6 +909,8 @@ void retro_unload_game(void)
+   UICommon::ShutdownControllers();
+   UICommon::Shutdown();
+ 
++  Libretro::Cores::UseAll();
++
+   if (!system.IsDualCoreMode())
+   {
+     Core::SingleCorePostRunShutdown();
+diff --git a/Source/Core/DolphinLibretro/Common/Globals.cpp b/Source/Core/DolphinLibretro/Common/Globals.cpp
+index 8981afa..c570692 100644
+--- a/Source/Core/DolphinLibretro/Common/Globals.cpp
++++ b/Source/Core/DolphinLibretro/Common/Globals.cpp
+@@ -1,5 +1,11 @@
+ #include "Globals.h"
+ 
++#include <algorithm>
++#include <cstdio>
++#include <thread>
++
++#include "Common/Thread.h"
++
+ namespace Libretro
+ {
+ retro_environment_t environ_cb = nullptr;
+@@ -9,6 +15,70 @@ std::size_t g_serialize_size = 0;
+ std::vector<Gecko::GeckoCode> g_gecko_codes;
+ std::vector<ActionReplay::ARCode> g_ar_codes;
+ 
++namespace Cores
++{
++// The number of the only fastest core, or -1
++static int Fastest()
++{
++#if defined(__linux__) && !defined(__ANDROID__)
++  static const int fastest = [] {
++    int best = -1;
++    // How much work a core does, or if the system does not know, its clock
++    for (const char* name : {"cpu_capacity", "cpufreq/cpuinfo_max_freq"})
++    {
++      long max = 0;
++      const unsigned count = std::min(32u, std::thread::hardware_concurrency());
++      for (unsigned i = 0; i < count; ++i)
++      {
++        char path[96];
++        std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%u/%s", i, name);
++        long value = 0;
++        if (std::FILE* file = std::fopen(path, "r"))
++        {
++          if (std::fscanf(file, "%ld", &value) != 1)
++            value = 0;
++          std::fclose(file);
++        }
++        if (value > max)
++        {
++          max = value;
++          best = static_cast<int>(i);
++        }
++        else if (value == max)
++        {
++          best = -1;
++        }
++      }
++      if (max)
++        break;
++    }
++    return best;
++  }();
++  return fastest;
++#else
++  return -1;
++#endif
++}
++
++void TakeFastest()
++{
++  if (Fastest() >= 0)
++    Common::SetCurrentThreadAffinity(1u << Fastest());
++}
++
++void LeaveFastest()
++{
++  if (Fastest() >= 0)
++    Common::SetCurrentThreadAffinity(~(1u << Fastest()));
++}
++
++void UseAll()
++{
++  if (Fastest() >= 0)
++    Common::SetCurrentThreadAffinity(~0u);
++}
++}  // namespace Cores
++
+ namespace Input
+ {
+ retro_microphone_interface g_microphone_interface{};
+diff --git a/Source/Core/DolphinLibretro/Common/Globals.h b/Source/Core/DolphinLibretro/Common/Globals.h
+index 783980f..8b05bbd 100644
+--- a/Source/Core/DolphinLibretro/Common/Globals.h
++++ b/Source/Core/DolphinLibretro/Common/Globals.h
+@@ -24,6 +24,15 @@ extern std::vector<Gecko::GeckoCode> g_gecko_codes;
+ extern std::vector<ActionReplay::ARCode> g_ar_codes;
+ inline constexpr unsigned g_gbplayer_subsystem_id = 0x101;
+ 
++// Where there is a single core that is faster than all others, the CPU thread gets it for itself: it
++// is the thread that limits the speed, but the video thread looks just as busy to the scheduler.
++namespace Cores
++{
++void TakeFastest();   // called by the CPU thread
++void LeaveFastest();  // called by the frontend's thread, for it and the threads it starts
++void UseAll();
++}  // namespace Cores
++
+ namespace Input
+ {
+ extern retro_microphone_interface g_microphone_interface;
+diff --git a/Source/Core/DolphinLibretro/Main.cpp b/Source/Core/DolphinLibretro/Main.cpp
+index 8e9f1e7..ea1e4b2 100644
+--- a/Source/Core/DolphinLibretro/Main.cpp
++++ b/Source/Core/DolphinLibretro/Main.cpp
+@@ -320,6 +320,8 @@ void retro_run(void)
+       Core::EmuThread(system, std::move(Core::g_boot_params), wsi);
+ 
+     Libretro::g_emuthread_launched = true;
++    if (system.IsDualCoreMode())
++      Libretro::Cores::LeaveFastest();
+ 
+     if(Config::Get(Config::MAIN_GFX_BACKEND) == "Software Renderer")
+     {

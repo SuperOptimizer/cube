@@ -1,0 +1,43 @@
+Subject: [PATCH 5/7] libretro: pause in the video thread when it has nothing
+ to do
+
+---
+ Source/Core/VideoCommon/Fifo.cpp | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/Source/Core/VideoCommon/Fifo.cpp b/Source/Core/VideoCommon/Fifo.cpp
+index c4bc594..399e405 100644
+--- a/Source/Core/VideoCommon/Fifo.cpp
++++ b/Source/Core/VideoCommon/Fifo.cpp
+@@ -336,6 +336,8 @@ void FifoManager::RunGpuLoop()
+           auto& fifo = command_processor.GetFifo();
+           command_processor.SetCPStatusFromGPU();
+ 
++          bool idle = true;
++
+           // check if we are able to run this buffer
+           while (!command_processor.IsInterruptWaiting() &&
+                  fifo.bFF_GPReadEnable.load(std::memory_order_relaxed) &&
+@@ -345,6 +347,7 @@ void FifoManager::RunGpuLoop()
+             if (m_config_sync_gpu && m_sync_ticks.load() < m_config_sync_gpu_min_distance)
+               break;
+ 
++            idle = false;
+             u32 cyclesExecuted = 0;
+             u32 readPtr = fifo.CPReadPointer.load(std::memory_order_relaxed);
+             ReadDataFromFifo(readPtr);
+@@ -406,6 +409,14 @@ void FifoManager::RunGpuLoop()
+           // Make sure VertexManager finishes drawing any primitives it has stored in it's buffer.
+           g_vertex_manager->Flush();
+           g_framebuffer_manager->RefreshPeekCache();
++
++#if defined(__LIBRETRO__) && defined(_M_ARM_64)
++          // Nothing to do: wait a moment (less than a microsecond) before looking again. Looking
++          // without a pause keeps taking the FIFO's counters away from the CPU thread, which then
++          // waits for them at each of its writes.
++          for (int i = 0; idle && i < 60; ++i)
++            __asm__ volatile("isb");
++#endif
+         }
+       },
+       100);

@@ -1,0 +1,100 @@
+Subject: [PATCH 4/7] libretro: go back to the frontend when a program ends by
+ itself
+
+It stopped the CPU, and the frontend waited for its next frame for good.
+---
+ Source/Core/DolphinLibretro/Common/Globals.cpp |  1 +
+ Source/Core/DolphinLibretro/Common/Globals.h   |  3 +++
+ Source/Core/DolphinLibretro/Host.cpp           | 13 +++++++++++++
+ Source/Core/DolphinLibretro/Main.cpp           |  8 ++++++++
+ 4 files changed, 25 insertions(+)
+
+diff --git a/Source/Core/DolphinLibretro/Common/Globals.cpp b/Source/Core/DolphinLibretro/Common/Globals.cpp
+index cc2d246..8981afa 100644
+--- a/Source/Core/DolphinLibretro/Common/Globals.cpp
++++ b/Source/Core/DolphinLibretro/Common/Globals.cpp
+@@ -4,6 +4,7 @@ namespace Libretro
+ {
+ retro_environment_t environ_cb = nullptr;
+ bool g_emuthread_launched = false;
++std::atomic<bool> g_program_ended{false};
+ std::size_t g_serialize_size = 0;
+ std::vector<Gecko::GeckoCode> g_gecko_codes;
+ std::vector<ActionReplay::ARCode> g_ar_codes;
+diff --git a/Source/Core/DolphinLibretro/Common/Globals.h b/Source/Core/DolphinLibretro/Common/Globals.h
+index 355e18c..783980f 100644
+--- a/Source/Core/DolphinLibretro/Common/Globals.h
++++ b/Source/Core/DolphinLibretro/Common/Globals.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <atomic>
+ #include <cstddef>
+ #include <libretro.h>
+ #include <vector>
+@@ -16,6 +17,8 @@ namespace Libretro
+ {
+ extern retro_environment_t environ_cb;
+ extern bool g_emuthread_launched;
++// The program has ended by itself: set from the CPU thread, acted on in retro_run().
++extern std::atomic<bool> g_program_ended;
+ extern std::size_t g_serialize_size;
+ extern std::vector<Gecko::GeckoCode> g_gecko_codes;
+ extern std::vector<ActionReplay::ARCode> g_ar_codes;
+diff --git a/Source/Core/DolphinLibretro/Host.cpp b/Source/Core/DolphinLibretro/Host.cpp
+index 56b35c4..2c3caa7 100644
+--- a/Source/Core/DolphinLibretro/Host.cpp
++++ b/Source/Core/DolphinLibretro/Host.cpp
+@@ -14,6 +14,9 @@
+ #include "Common/Logging/Log.h"
+ #include "Core/ConfigManager.h"
+ #include "Core/Host.h"
++#include "Core/System.h"
++#include "DolphinLibretro/Common/Globals.h"
++#include "VideoCommon/Fifo.h"
+ 
+ std::vector<std::string> Host_GetPreferredLocales()
+ {
+@@ -34,6 +37,16 @@ std::unique_ptr<GBAHostInterface> Host_CreateGBAHost(std::weak_ptr<HW::GBA::Core
+ void Host_Message(HostMessageID id)
+ {
+   DEBUG_LOG_FMT(COMMON, "message id: {}\n", (int)id);
++
++  if (id == HostMessageID::WMUserStop)
++  {
++    // The CPU is stopped for good, no end of a frame will come any more: let retro_run() out of
++    // RunGpuLoop(), it then tells the frontend.
++    Libretro::g_program_ended = true;
++    Core::System& system = Core::System::GetInstance();
++    if (system.IsDualCoreMode())
++      system.GetFifo().StopGpuLoop();
++  }
+ }
+ 
+ void Host_UpdateTitle(const std::string& title)
+diff --git a/Source/Core/DolphinLibretro/Main.cpp b/Source/Core/DolphinLibretro/Main.cpp
+index f35853e..8e9f1e7 100644
+--- a/Source/Core/DolphinLibretro/Main.cpp
++++ b/Source/Core/DolphinLibretro/Main.cpp
+@@ -176,6 +176,7 @@ void retro_init(void)
+ void retro_deinit(void)
+ {
+   Libretro::g_emuthread_launched = false;
++  Libretro::g_program_ended = false;
+ #ifdef PERF_TEST
+   perf_cb.perf_log();
+ #endif
+@@ -258,6 +259,13 @@ void retro_reset(void)
+ 
+ void retro_run(void)
+ {
++  if (Libretro::g_program_ended.exchange(false))
++  {
++    NOTICE_LOG_FMT(BOOT, "The program has ended.");
++    Libretro::environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);
++    return;
++  }
++
+   Libretro::Input::InitSensors();
+   Libretro::Options::CheckForUpdatedVariables();
+   Libretro::FrameTiming::CheckForFastForwarding();

@@ -90,9 +90,9 @@ takes it back. The panel sits a quarter turn round, so the output is turned by 2
 ### Games
 
 `scripts/retroarch.sh` builds RetroArch as released, with only what the Cube uses (Wayland,
-OpenGL ES 3, ALSA, the pad), `scripts/cores.sh` the emulators for the Nintendo 64 and the PlayStation 2, and
+OpenGL ES 3, ALSA, the pad), `scripts/cores.sh` the emulators for the Nintendo 64, the PlayStation 2, and the GameCube and Wii, and
 `slotb/games/build.sh` adds 17 of Alpine's emulators:
-`$CUBE_WORK/games/games.tar.xz`, 19 MB. That does not fit into the slot B image beside the
+`$CUBE_WORK/games/games.tar.xz`, 23 MB. That does not fit into the slot B image beside the
 desktop, so it goes over the USB network for now, before the desktop is started:
 
 ```sh
@@ -160,6 +160,49 @@ than these do; expect the heavier ones to be too slow.
   frames a second, and 60 with "GS Renderer" on Software.
 - A game on DVD has up to 4.7 GB, and everything in `/home/cube` is in memory, with 3.5 GB
   free. Packed as `.chd` many fit. A microSD card is the real answer.
+
+#### GameCube and Wii
+
+[Dolphin](https://github.com/libretro/dolphin), release 2612, as a RetroArch core: its
+translator for ARM64, and OpenGL ES 3.1. It needs no BIOS. Games go into
+`/home/cube/games` as `.rvz` (the smallest), `.iso`, `.gcz`, `.wbfs` and so on.
+`patches/games/dolphin-000*.patch`:
+
+1. Its threads need more stack than Alpine's C library gives them.
+2. Depth as the console has it (`EXT_clip_control`), which was only looked for by its
+   desktop name.
+3. A game could hang before its first frame: the frontend's first step paused a processor
+   that already ran, and then waited for it.
+4. A program that ends by itself (homebrew does) hung RetroArch. Now it goes back to the menu.
+5. The video thread looked for work without a pause, and so held up the emulated processor
+   at each write to the graphics chip. The buttons test takes 20 % of a core now, 77 % before.
+6. The emulated processor gets the one fast core for itself.
+7. The Wii is set to 4:3, which fills more of a square screen. "Widescreen" in the core
+   options is the other one.
+
+With 5, 6 and the instructions that these cores have (`-mcpu`), the title screen of Neverball
+went from 54 to 77 frames a second without the speed limit. That is also what to expect: this
+is a small game. **No commercial game has been tried**; light ones may run at full speed,
+heavy ones will not.
+
+Tried with a pretended pad and the default settings:
+
+- Neverball (Wii), a level for two minutes: 60 frames a second, 1.5 cores, 45 to 55 degrees,
+  the fan at times. Saving, loading, reset and leaving work.
+- gl-117 and BillardGL (Wii): the console runs at its full 60 fields a second; gl-117 itself
+  draws only about 20 frames in that time. Newo Zero (Wii): the start of a race.
+- GC Controller Test (GameCube): each button it shows, both sticks, both triggers.
+
+What to know:
+
+- Neverball asks for a picture of 800x600, more than the console can hold, and part of it is
+  missing until 640x480 is set in its options. That is the game, not the emulator.
+- The right stick is the Wii's pointer, where the stick is, the pointer is.
+- The Wii's microSD card is the file `saves/dolphin-emu/User/Load/WiiSD.raw`.
+- Left out: a timer that calls the Wii's online service, dead for years, every few minutes. It
+  also kept RetroArch from ending for up to a minute.
+- A GameCube disc has up to 1.4 GB, a Wii disc 4.7 GB or more, and everything in `/home/cube`
+  is in memory, with 3.2 GB free. As `.rvz` most GameCube games fit, one or two at a time.
 
 ### The fan
 

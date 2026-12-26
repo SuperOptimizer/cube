@@ -1,0 +1,35 @@
+Subject: [PATCH 2/7] OpenGL ES: use EXT_clip_control
+
+---
+ Source/Core/Common/GL/GLExtensions/GLExtensions.cpp | 3 +++
+ Source/Core/VideoBackends/OGL/OGLConfig.cpp         | 3 ++-
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp b/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp
+index f1453bc..94bb775 100644
+--- a/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp
++++ b/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp
+@@ -2080,6 +2080,9 @@ const GLFunc gl_function_array[] = {
+     // ARB_clip_control
+     GLFUNC_REQUIRES(glClipControl, "GL_ARB_clip_control !VERSION_4_5"),
+ 
++    // EXT_clip_control, the same for OpenGL ES
++    GLFUNC_SUFFIX(glClipControl, EXT, "GL_EXT_clip_control !GL_ARB_clip_control !VERSION_4_5"),
++
+     // ARB_copy_image
+     GLFUNC_REQUIRES(glCopyImageSubData, "GL_ARB_copy_image !VERSION_4_3 |VERSION_GLES_3_2"),
+ 
+diff --git a/Source/Core/VideoBackends/OGL/OGLConfig.cpp b/Source/Core/VideoBackends/OGL/OGLConfig.cpp
+index 986846c..0a82328 100644
+--- a/Source/Core/VideoBackends/OGL/OGLConfig.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLConfig.cpp
+@@ -299,7 +299,8 @@ bool PopulateConfig(GLContext* m_main_gl_context)
+       GLExtensions::Supports("GL_ARB_texture_buffer_object") ||
+       GLExtensions::Supports("GL_OES_texture_buffer") ||
+       GLExtensions::Supports("GL_EXT_texture_buffer");
+-  g_backend_info.bSupportsClipControl = GLExtensions::Supports("GL_ARB_clip_control");
++  g_backend_info.bSupportsClipControl = GLExtensions::Supports("GL_ARB_clip_control") ||
++                                        GLExtensions::Supports("GL_EXT_clip_control");
+   g_ogl_config.bSupportsCopySubImage =
+       (GLExtensions::Supports("GL_ARB_copy_image") || GLExtensions::Supports("GL_NV_copy_image") ||
+        GLExtensions::Supports("GL_EXT_copy_image") ||

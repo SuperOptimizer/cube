@@ -13,8 +13,9 @@ for p in retroarch-assets libretro-core-info $(printf 'libretro-%s ' $cores); do
     f="$(ls $p-[0-9]*.apk)" || { cat fetch.log; exit 1; }
     "${apk[@]}" extract --destination root "$f" > extract.log 2>&1 || { cat extract.log; exit 1; }
 done
-cd root; cp "$G"/cores/*.so usr/lib/libretro/ # Nintendo 64, PlayStation 2
+cd root; cp "$G"/cores/*.so usr/lib/libretro/ # Nintendo 64, PlayStation 2, GameCube and Wii
 cp "$G"/cores/*.info usr/share/libretro/info/; cp "$G"/cores/lib/* usr/lib/; mkdir -p usr/share/openps2bios; cp "$G"/cores/bios/* usr/share/openps2bios/
+cp -r "$G/cores/dolphin-emu" usr/share/
 a=usr/share/libretro/assets; mv $a assets; mkdir -p $a usr/share/libretro/autoconfig/udev usr/bin usr/local/bin etc
 mv assets/ozone $a/; mkdir -p $a/xmb/monochrome; mv $a/ozone/png/icons $a/xmb/monochrome/png # where it looks for the large ones; these fit the panel better
 rm -rf assets usr/share/{doc,licenses,man} $a/ozone/README.md

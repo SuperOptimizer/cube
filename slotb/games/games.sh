@@ -6,5 +6,7 @@ c=$HOME/.config/retroarch; [ -e "$c/retroarch.cfg" ] || { mkdir -p "$c" "$HOME/g
 # PlayStation 2: the free BIOS, for as long as there is none of a console in this directory
 b=$HOME/games/system/pcsx2/bios; f=/usr/share/openps2bios/OpenPS2BIOS.bin
 if [ -e $f ]; then mkdir -p "$b"; if ls "$b" | grep -qvE '^OpenPS2BIOS|\.(nvm|mec|NVM|MEC)$'; then rm -f "$b/OpenPS2BIOS.bin"; else ln -sfn $f "$b/OpenPS2BIOS.bin"; fi; fi
+# GameCube and Wii: Dolphin's own data
+d=$HOME/games/system/dolphin-emu; if [ -d /usr/share/dolphin-emu/Sys ] && [ ! -d "$d/Sys" ]; then mkdir -p "$d"; ln -sfn /usr/share/dolphin-emu/Sys "$d/Sys"; fi
 pad game; trap 'pad mouse' EXIT
 retroarch "$@"

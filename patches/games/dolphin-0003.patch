@@ -1,0 +1,30 @@
+Subject: [PATCH 3/7] libretro: do not stop the CPU before the end of the first
+ frame
+
+DoFrameStep() paused a running CPU thread. RunGpuLoop() then waited for the
+end of a frame that never came, depending on how fast the program started.
+---
+ Source/Core/Core/Core.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/Source/Core/Core/Core.cpp b/Source/Core/Core/Core.cpp
+index 4f70022..a196632 100644
+--- a/Source/Core/Core/Core.cpp
++++ b/Source/Core/Core/Core.cpp
+@@ -1144,8 +1144,16 @@ void DoFrameStep(Core::System& system)
+   }
+   else if (!s_frame_step)
+   {
++#ifdef __LIBRETRO__
++    // The CPU thread already runs, as it does at the very first frame. Pausing it here, before it
++    // has finished a frame, would leave the caller waiting in RunGpuLoop() for good: only the end
++    // of a frame ends that loop. Let it run and stop at the end of this frame.
++    s_stop_frame_step = false;
++    s_frame_step = true;
++#else
+     // if not paused yet, pause immediately instead
+     SetState(system, State::Paused);
++#endif
+   }
+ }
+ 
