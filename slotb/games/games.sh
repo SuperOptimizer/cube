@@ -1,5 +1,5 @@
 #!/bin/sh
-# games [ARGUMENTS OF retroarch] : RetroArch. The pad is its own until it ends (or until Home is pressed).
+# games [ARGUMENTS OF retroarch] : RetroArch. The pad is its own until it ends (or until Home is held for a second).
 export PATH=$PATH:/usr/local/bin
 pad() { [ ! -p /run/pad-mouse ] || timeout 1 sh -c "echo $1 > /run/pad-mouse"; }
 c=$HOME/.config/retroarch; [ -e "$c/retroarch.cfg" ] || { mkdir -p "$c" "$HOME/games/saves" "$HOME/games/pictures"; cp /etc/retroarch.cfg "$c/"; }
@@ -9,4 +9,4 @@ if [ -e $f ]; then mkdir -p "$b"; if ls "$b" | grep -qvE '^OpenPS2BIOS|\.(nvm|me
 # GameCube and Wii: Dolphin's own data
 d=$HOME/games/system/dolphin-emu; if [ -d /usr/share/dolphin-emu/Sys ] && [ ! -d "$d/Sys" ]; then mkdir -p "$d"; ln -sfn /usr/share/dolphin-emu/Sys "$d/Sys"; fi
 pad game; trap 'pad mouse' EXIT
-retroarch "$@"
+quick ${QUICK:-771} retroarch "$@" # 771: 2.0 GHz

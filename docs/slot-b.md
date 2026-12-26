@@ -85,7 +85,8 @@ network. Not tried: an image of this size with the bootloader, and the menu's ne
 `desktop stop` ends it. The pad is the mouse (`slotb/desktop/pad-mouse.c`): left stick
 pointer, right stick wheel, A left and B right button, X the keyboard, Start the menu,
 D-pad and Y arrows and Enter, L1 and R1 the windows; Home gives the pad to a game and
-takes it back. The panel sits a quarter turn round, so the output is turned by 270.
+takes it back. "Games" takes the pad by itself, and then Home opens RetroArch's menu, and
+only Home held for a second gives the pad back to the desktop. The panel sits a quarter turn round, so the output is turned by 270.
 
 ### Games
 
@@ -108,6 +109,12 @@ Tried on the Cube with a pretended pad: 2048, and free programs for the Game Boy
 and the NES, at 60 frames a second with none dropped. The other emulators are not tried.
 There is no sound in games yet: nothing starts the sound hardware for them.
 
+`quick` (`slotb/games/quick.c`) starts RetroArch with a floor under its speed. Many games work
+hard in every second or third picture only; the kernel sees a core that is half idle, and
+gives it half the clock. With the floor (a `uclamp` of 771 of 1024, about 2.0 GHz) the opening
+of Majora's Mask drops 15 of 1,654 frames, and 138 without. It counts only while the program
+computes. One degree warmer. `QUICK=0 games` is without, `QUICK=1024` the full clock.
+
 #### Nintendo 64
 
 Mupen64Plus-Next, with the N64's processor translated to ARM and GLideN64 on the Mali. As
@@ -127,8 +134,16 @@ patches are under the emulator's own GPL-2.0):
 Tried with a pretended pad and the default settings, at 60 frames a second, 68 % of one
 core, 40 degrees, fan off: FlappyBird 1.7, sblobber64, Platform64, and Kumi-Daiko Beatoff 64
 for a whole round. The last two use Nintendo's library, as commercial games do.
-**No commercial game has been tried.**
 
+Four commercial games, from their own cartridge images, silent, with the pretended pad: Ocarina
+of Time (a new file, outside, saved in the game and loaded after a restart), GoldenEye (in the
+Dam mission), Rogue Squadron (in its first mission) and Majora's Mask (the opening only). All
+draw as they should at 60 frames a second, about half a core, under 45 degrees, fan off.
+
+- The N64's A is the Cube's B and its B the Cube's Y, as RetroArch has it everywhere; Z is L2,
+  the C buttons are the right stick.
+- A state saved on Ocarina's pause screen has a garbled background when it is loaded, until
+  the game goes on.
 - FissionFailure64 paints part of its picture into memory, and GLideN64 does not show that
   part. With "RDP Plugin" on Angrylion it is right, at about 43 frames a second.
 - Angrylion draws exactly, on the processors: 36 to 60 frames a second here. One program

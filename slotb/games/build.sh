@@ -24,6 +24,7 @@ cp "$G/inst/usr/bin/retroarch" usr/bin/
 tr -d '\r' < "$here/retrogame_joypad.cfg" > usr/share/libretro/autoconfig/udev/retrogame_joypad.cfg
 tr -d '\r' < "$here/retroarch.cfg" > etc/retroarch.cfg
 tr -d '\r' < "$here/games.sh" > usr/local/bin/games; chmod 0755 usr/local/bin/games
+aarch64-linux-gnu-gcc -static -O2 -s -Wall "$here/quick.c" -o usr/local/bin/quick
 ls usr/lib/libretro | tr '\n' ' '; ls usr/share/libretro/info | wc -l
 for f in usr/bin/retroarch usr/lib/libretro/*.so usr/lib/*.so.*; do readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'; done | sort -u | while read -r l; do
     [ -e "$D/usr/lib/$l" ] || [ -e "$D/lib/$l" ] || [ -e "usr/lib/$l" ] || { echo "the desktop has no $l" >&2; exit 1; }; done
