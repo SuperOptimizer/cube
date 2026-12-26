@@ -1,0 +1,31 @@
+libretro: start without a game
+
+retro_load_game has what it takes, and then the console shows its own menu:
+memory cards, clock, language.
+
+diff --git a/armsx2_libretro.info b/armsx2_libretro.info
+index 7992bcd..6d7fee8 100644
+--- a/armsx2_libretro.info
++++ b/armsx2_libretro.info
+@@ -15,7 +15,7 @@ systemid = "playstation2"
+ 
+ # Libretro Features
+ database = "Sony - PlayStation 2"
+-supports_no_game = "false"
++supports_no_game = "true"
+ savestate = "true"
+ savestate_features = "basic"
+ cheats = "false"
+diff --git a/pcsx2-libretro/Main.cpp b/pcsx2-libretro/Main.cpp
+index 393e5b3..0a3a67a 100644
+--- a/pcsx2-libretro/Main.cpp
++++ b/pcsx2-libretro/Main.cpp
+@@ -1955,7 +1955,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
+ 	else
+ 		log_cb = FallbackLog;
+ 
+-	bool support_no_game = false;
++	bool support_no_game = true;
+ 	cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &support_no_game);
+ 
+ 	InstallFrontendVFS(cb);

@@ -157,13 +157,20 @@ half a core, under 45 degrees, fan off.
 [ARMSX2](https://github.com/ARMSX2/ARMSX2), which is PCSX2 with translators for ARM64
 (PCSX2 itself has them for x86 only), as a RetroArch core. It draws with OpenGL ES 3.1:
 Mesa has no Vulkan for this generation of Mali. `patches/games/armsx2-0001.patch` is what
-Alpine's C library needed.
+Alpine's C library needed; with `armsx2-0002.patch` it also starts without a game.
 
 It wants a BIOS. **Put the one of your own console into `/home/cube/games/system/pcsx2/bios`.**
 For as long as there is none, `games` gives it
 [OpenPS2BIOS](https://github.com/TamaribaEmu/OpenPS2BIOS), a free one (MIT, no Sony code in
 it, and by its own words not a clean-room work), built from source here. It starts programs
 and discs, but it is experimental, and has no system menu and no modules or fonts of Sony's.
+With several, choose one in the core options ("BIOS"); "auto" takes the first it finds.
+
+With a console's BIOS, "Load Core", "PlayStation 2" and "Start Core" lead to the console's own
+menu. Tried with versions 1.60 and 2.30 (USA): logos, first setup, browser, 60 frames a second,
+0.7 cores, 43 degrees. With 1.60 also: formatting a memory card, saving and loading a state, our
+disc image, started directly and through the BIOS, and the development kit's pad example, which
+uses the pad driver in the BIOS. Cross is B on the Cube, Circle A.
 
 Tried with a pretended pad, the free BIOS and the default settings: four 3D examples of the
 PS2 development kit (one of them on the vector unit, 60 frames a second for two minutes,
