@@ -81,11 +81,13 @@ linux() { # does not come back if it works
     echo > /config/usb_gadget/cube/UDC
     enter
 }
-memory() { # the one in this image, unpacked into memory; does not come back if it works. USB stays as it is.
+memory() { # the one in this image, unpacked into memory; does not come back if it works. USB stays as it is. "desktop": and starts that
     mkdir -p /mnt/root
     mount -t tmpfs -o size=4g,mode=755 tmpfs /mnt/root || return
     (cd /mnt/root && xzcat /boot/ramroot.cpio.xz | cpio -idm 2>/dev/null)
     [ -L /mnt/root/sbin/init ] || [ -x /mnt/root/sbin/init ] || { umount /mnt/root; return; }
+    [ ! -f /boot/desktop.tar.xz ] || { mkdir -p /mnt/root/usr/local/share; cp /boot/desktop.tar.xz /mnt/root/usr/local/share/; } # it unpacks that itself
+    [ "$1" != desktop ] || : > /mnt/root/etc/desktop-now
     log "switching to memory"
     enter
 }
@@ -104,6 +106,7 @@ while :; do
     while read -r n name; do set -- "$@" "${name:-Linux} ($n)"; done < /tmp/systems
     many=$(grep -c . /tmp/systems)
     [ ! -f /boot/ramroot.cpio.xz ] || set -- "$@" "Linux in memory"
+    [ ! -f /boot/desktop.tar.xz ] || set -- "$@" "Linux desktop"
     [ ! -f /boot/micros ] || set -- "$@" "micros (test)"
     set -- "$@" "Look again for a card" "Restart" "Power off"
     message
@@ -114,6 +117,7 @@ while :; do
     case $1 in
     Android) message "Starting Android"; cube-slot a > /dev/kmsg 2>&1 && sync && reboot -f;;
     "Linux in"*) message "Starting Linux"; memory;;
+    "Linux desktop") message "Starting the desktop"; memory desktop;;
     micros*) message "Starting micros"; sleep 1; cube-kexec /boot/micros - "lcd_size=720x720 scale=2 init=/bin/stay restart" > /dev/kmsg 2>&1;;
     Look*) continue;;
     Restart) message "Restarting"; sync; reboot -f;;

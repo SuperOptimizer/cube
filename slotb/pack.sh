@@ -15,6 +15,7 @@ for t in cube-menu cube-slot cube-kexec; do
 done
 [ ! -f "$CUBE_WORK/out/micros" ] || install -D -m 0644 "$CUBE_WORK/out/micros" "$s/r/boot/micros" # its Image, if there is one
 [ ! -f "$CUBE_WORK/ramroot/ramroot.cpio.xz" ] || install -D -m 0644 "$CUBE_WORK/ramroot/ramroot.cpio.xz" "$s/r/boot/ramroot.cpio.xz" # ramroot.sh
+[ ! -f "$CUBE_WORK/desktop/desktop.tar.xz" ] || install -D -m 0644 "$CUBE_WORK/desktop/desktop.tar.xz" "$s/r/boot/desktop.tar.xz" # desktop/build.sh
 mods="font sysfillrect syscopyarea sysimgblt fb_sys_fops fb drm_kms_helper drm_client_lib drm_dma_helper drm_shmem_helper sprd-drm rgslide_joypad"
 for m in $mods; do f="$(find "$CUBE_WORK/out/modules" -name "$m.ko" | head -1)"; [ -n "$f" ] || { echo "no module $m" >&2; exit 1; }; install -m 0644 "$f" "$s/r/lib/modules/"; done
 echo $mods | tr ' ' '\n' > "$s/r/lib/modules/order"
@@ -22,4 +23,4 @@ echo $mods | tr ' ' '\n' > "$s/r/lib/modules/order"
 lz4 -l -9 -f -q "$s/i.cpio" "$s/i.lz4" # legacy format: LK joins it to vendor_boot's
 python3 "$UPSTREAM/tools/mkbootimg.py" --header_version 4 --kernel "$o/Image.lk" --ramdisk "$s/i.lz4" \
     --cmdline "enforcing=0" --os_version 13.0.0 --os_patch_level 2023-08 -o "$1"
-ls -l "$1"
+ls -l "$1"; [ "$(stat -c %s "$1")" -le $((64 << 20)) ] || { echo "too big for boot_b, 64 MiB" >&2; exit 1; }

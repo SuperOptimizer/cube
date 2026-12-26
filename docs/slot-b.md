@@ -70,13 +70,17 @@ there if `scripts/mesa.sh` has run before `slotb/ramroot.sh`.
 ### The desktop
 
 `slotb/desktop/build.sh`, after `scripts/mesa.sh` and `slotb/ramroot.sh`, makes
-`$CUBE_WORK/desktop/desktop.tar`: labwc, a bar, a terminal, files, an editor, NetSurf and
-a keyboard for the screen. Wayland only, there is no Xwayland. It is 31 MB packed, too
-much for the slot B image as it is, so for now it goes over the USB network, into memory:
+`$CUBE_WORK/desktop/desktop.tar.xz`: labwc, a bar, a terminal, files, an editor, NetSurf
+and a keyboard for the screen. Wayland only, there is no Xwayland. `slotb/pack.sh` puts it
+into the image, and the menu then has "Linux desktop"; in "Linux in memory" the command
+`desktop` starts it. Linux unpacks it when it is first wanted, which takes 3 seconds.
 
-```sh
-ssh root@CUBE 'tar -xf - -C /' < desktop.tar && ssh root@CUBE /usr/local/sbin/desktop
-```
+`trim.py` takes out what the desktop never uses (a third of it), or the image would not fit
+into `boot_b`; with it, the image is 66.1 of 67.1 MB. The list is in `/etc/desktop/trimmed`,
+and `apk fix --reinstall PACKAGE` brings a package back whole.
+
+Tried on the Cube: the packed desktop on a freshly started "Linux in memory", over the USB
+network. Not tried: an image of this size with the bootloader, and the menu's new entry.
 
 `desktop stop` ends it. The pad is the mouse (`slotb/desktop/pad-mouse.c`): left stick
 pointer, right stick wheel, A left and B right button, X the keyboard, Start the menu,

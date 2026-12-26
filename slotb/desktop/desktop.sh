@@ -6,6 +6,7 @@ pidof labwc > /dev/null && { echo "desktop: it is running"; exit 0; }
 [ -e /dev/uinput ] || insmod /lib/modules/cube/uinput.ko
 pidof udevd > /dev/null || { udevd --daemon; udevadm trigger; udevadm settle -t 10; } # what tells the desktop which device is what
 chgrp input /dev/uinput /dev/input/event* 2>/dev/null; chmod 660 /dev/uinput /dev/input/event* 2>/dev/null
+i=0; while [ ! -e /dev/dri/renderD128 ] && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done # right after the start
 chgrp video /dev/dri/*; chmod 660 /dev/dri/*
 pidof seatd > /dev/null || { seatd -g seat > /var/log/seatd.log 2>&1 & sleep 1; }
 [ -e /run/dbus/system_bus_socket ] || { mkdir -p /run/dbus; dbus-uuidgen --ensure; dbus-daemon --system 2>/dev/null; }

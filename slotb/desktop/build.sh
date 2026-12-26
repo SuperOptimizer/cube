@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build.sh : the desktop, as an addition to the Alpine of slotb/ramroot.sh (run that one, and scripts/mesa.sh, before).
-# Makes $CUBE_WORK/desktop/desktop.tar : everything that is not in the small Alpine; unpack it over / and run "desktop".
+# Makes $CUBE_WORK/desktop/desktop.tar (and .xz) : everything that is not in the small Alpine; unpack it over / and run "desktop".
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/../../scripts/env.sh"
 T="$CUBE_WORK/ramroot"; D="$CUBE_WORK/desktop"; W="$CUBE_WORK/mesa"; mkdir -p "$D"; cd "$D"
@@ -28,6 +28,7 @@ install -d $r/usr/local/sbin $r/usr/local/bin $r/etc/desktop $r/usr/share/themes
 for f in desktop.sh:sbin/desktop desktop-keys:bin/desktop-keys labwc-menu:bin/labwc-menu; do tr -d '\r' < "$here/${f%%:*}" > "$r/usr/local/${f#*:}"; chmod 0755 "$r/usr/local/${f#*:}"; done
 for d in labwc waybar foot; do cp -r "$here/$d" $r/etc/desktop/; done
 aarch64-linux-gnu-gcc -static -O2 -s -Wall -Wno-unused-result "$here/pad-mouse.c" -o $r/usr/local/sbin/pad-mouse -lm
+python3 "$here/trim.py" "$T/root" $r
 # only what the small Alpine has not
 python3 - "$T/root" $r desktop.tar <<'P'
 import filecmp, os, sys, tarfile
@@ -44,4 +45,5 @@ with tarfile.open(out, "w") as t:
             if not os.access(p, os.R_OK) and not os.path.islink(p): continue
             if not same(os.path.join(a, q), p): t.add(p, q, recursive=False, filter=root)
 P
-ls -l desktop.tar; xz -T0 -6e -k -c desktop.tar | wc -c
+# the filter for this processor's programs saves a tenth; busybox cannot undo it, Alpine's xz can
+xz --check=crc32 --arm64 --lzma2=preset=9e,dict=64MiB -k -f desktop.tar; ls -l desktop.tar desktop.tar.xz

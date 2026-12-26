@@ -24,7 +24,7 @@ sed -i '/^f:s$/d' root/lib/apk/db/installed
 for i in 1 2 3 4; do
     tool/sbin/apk.static --arch aarch64 --root root --no-cache --keys-dir "$PWD/root/etc/apk/keys" --repositories-file "$PWD/root/etc/apk/repositories" \
         add --no-scripts alpine-base bash e2fsprogs dosfstools f2fs-tools util-linux evtest htop nano less file \
-        dropbear wpa_supplicant iw alsa-utils curl bluez bluez-deprecated libdrm libstdc++ zlib wayland-libs-client wayland-libs-server 2>&1 | tail -3 && break
+        dropbear wpa_supplicant iw alsa-utils curl bluez bluez-deprecated libdrm libstdc++ zlib xz wayland-libs-client wayland-libs-server 2>&1 | tail -3 && break
     [ $i -lt 4 ]
 done
 grep -q ^messagebus: root/etc/passwd || { echo 'messagebus:x:100:101:messagebus:/dev/null:/sbin/nologin' >> root/etc/passwd; echo 'messagebus:x:101:' >> root/etc/group; }
@@ -49,6 +49,7 @@ ttyGS0::respawn:/usr/local/sbin/usb-shell
 ::respawn:/usr/local/sbin/fan run
 ::once:/usr/local/sbin/usb-net
 ::once:/usr/local/sbin/gl-driver
+::once:/usr/local/sbin/desktop auto
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/sbin/openrc shutdown
 I
@@ -73,6 +74,19 @@ cat > "$r/usr/local/sbin/gl-driver" <<'I'
 #!/bin/sh
 for m in gpu-sched panfrost; do [ ! -e /lib/modules/cube/$m.ko ] || insmod /lib/modules/cube/$m.ko; done
 I
+cat > "$r/usr/local/sbin/desktop" <<'I'
+#!/bin/sh
+# desktop : unpacks the desktop that came with the image (slotb/desktop) and starts it; its own script takes the place of this one.
+# "auto", from inittab: only if the boot menu's "Linux desktop" was chosen.
+f=/usr/local/share/desktop.tar.xz
+[ "$1" != auto ] || [ -e /etc/desktop-now ] || exit 0
+[ -e $f ] || { echo "desktop: it is not in this image"; exit 1; }
+# (not busybox's xz: it does not know the filter)
+/usr/bin/xz -dc $f | tar -xf - -C / && rm $f && exec /usr/local/sbin/desktop
+echo "desktop: could not be unpacked"; exit 1
+I
+z="$(readlink -f /etc/localtime 2>/dev/null || true)" # the time of day is that of the PC this is made on
+case "$z" in /usr/share/zoneinfo/*) install -D -m 0644 "$z" "$r$z"; ln -sf "$z" "$r/etc/localtime";; esac
 [ ! -f "$out/../mesa/gl.tar" ] || tar -xf "$out/../mesa/gl.tar" --no-same-owner -C "$r" # scripts/mesa.sh
 tr -d '\r' < "$here/usb-net.sh" > "$r/usr/local/sbin/usb-net"
 for t in wifi sound bluetooth fan; do tr -d '\r' < "$here/$t.sh" > "$r/usr/local/sbin/$t"; done
