@@ -1,0 +1,31 @@
+new_dynarec: DSLL32 whose upper half is not needed
+
+Without a register for the upper half it wrote instruction words of all ones, which end in "Illegal instruction".
+
+diff --git a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+index 35d8c67..636d002 100644
+--- a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
++++ b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+@@ -6141,14 +6141,15 @@ static void shiftimm_assemble(int i,struct regstat *i_regs)
+       sl=get_reg(i_regs->regmap,rs1[i]);
+       if(th>=0||tl>=0){
+         assert(tl>=0);
+-        assert(th>=0);
+-        assert(sl>=0);
+-        emit_mov(sl,th);
+-        emit_zeroreg(tl);
+-        if(imm[i]>32)
+-        {
+-          emit_shlimm(th,imm[i]&31,th);
++        if(th>=0) { // Not allocated if the upper half is not needed
++          assert(sl>=0);
++          emit_mov(sl,th);
++          if(imm[i]>32)
++          {
++            emit_shlimm(th,imm[i]&31,th);
++          }
+         }
++        emit_zeroreg(tl);
+       }
+     }
+   }

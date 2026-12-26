@@ -1,0 +1,87 @@
+rsp_core: a task's own interrupts, and an end without one
+
+libdragon's command queue runs one task for good. It asks for interrupts itself and leaves "interrupt on break" off.
+Those interrupts were dropped, and the halted state after a break was wiped, so every program that waits for the queue
+ended in "RSP CRASH: wait loop timed out". A task that waits for the CPU now goes on by itself, as in mupen64plus-core since 2026.
+
+diff --git a/mupen64plus-core/src/device/rcp/rsp/rsp_core.c b/mupen64plus-core/src/device/rcp/rsp/rsp_core.c
+index 99767bc..893d477 100644
+--- a/mupen64plus-core/src/device/rcp/rsp/rsp_core.c
++++ b/mupen64plus-core/src/device/rcp/rsp/rsp_core.c
+@@ -231,6 +231,7 @@ void poweron_rsp(struct rsp_core* sp)
+     memset(sp->fifo, 0, SP_DMA_FIFO_SIZE*sizeof(struct sp_dma));
+ 
+     sp->rsp_task_locked = 0;
++    sp->rsp_task_irq = 0;
+     sp->mi->r4300->cp0.interrupt_unsafe_state &= ~INTR_UNSAFE_RSP;
+     sp->regs[SP_STATUS_REG] = 1;
+     sp->regs[SP_RD_LEN_REG] = 0xff8;
+@@ -385,8 +386,12 @@ void do_SP_Task(struct rsp_core* sp)
+ 
+     sp->rsp_task_locked = 0;
+     sp->mi->r4300->cp0.interrupt_unsafe_state &= ~INTR_UNSAFE_RSP;
++    sp->rsp_task_irq = 0;
+     if ((sp->regs[SP_STATUS_REG] & (SP_STATUS_HALT | SP_STATUS_BROKE)) == 0)
+     {
++        /* Not at its end: either the task asked for an interrupt itself, or it waits for the CPU */
++        sp->rsp_task_irq = (sp->mi->regs[MI_INTR_REG] & MI_INTR_SP) != 0;
++        if (!sp->rsp_task_irq && sp_delay_time < 1000) sp_delay_time = 1000;
+         sp->rsp_task_locked = 1;
+         sp->mi->r4300->cp0.interrupt_unsafe_state |= INTR_UNSAFE_RSP;
+         sp->mi->regs[MI_INTR_REG] |= MI_INTR_SP;
+@@ -396,22 +401,37 @@ void do_SP_Task(struct rsp_core* sp)
+         cp0_update_count(sp->mi->r4300);
+         add_interrupt_event(&sp->mi->r4300->cp0, SP_INT, sp_delay_time);
+         sp->mi->regs[MI_INTR_REG] &= ~MI_INTR_SP;
+-    }
+ 
+-    sp->regs[SP_STATUS_REG] &=
+-        ~(SP_STATUS_TASKDONE | SP_STATUS_BROKE | SP_STATUS_HALT);
++        /* The end shows when the interrupt comes. Without an interrupt it has to show now. */
++        if (!sp->rsp_task_locked)
++            sp->regs[SP_STATUS_REG] &=
++                ~(SP_STATUS_TASKDONE | SP_STATUS_BROKE | SP_STATUS_HALT);
++    }
+ }
+ 
+ void rsp_interrupt_event(void* opaque)
+ {
+     struct rsp_core* sp = (struct rsp_core*)opaque;
+ 
+-    if (!sp->rsp_task_locked)
++    if (sp->rsp_task_locked)
+     {
+-        sp->regs[SP_STATUS_REG] |=
+-            SP_STATUS_TASKDONE | SP_STATUS_BROKE | SP_STATUS_HALT;
++        if (sp->rsp_task_irq)
++        {
++            /* The task's own interrupt, which does not depend on SP_STATUS_INTR_BREAK.
++             * The CPU gets some time to answer, then the task goes on. */
++            sp->rsp_task_irq = 0;
++            cp0_update_count(sp->mi->r4300);
++            add_interrupt_event(&sp->mi->r4300->cp0, SP_INT, 1000);
++            raise_rcp_interrupt(sp->mi, MI_INTR_SP);
++        }
++        else if (!(sp->regs[SP_STATUS_REG] & (SP_STATUS_HALT | SP_STATUS_BROKE)))
++            do_SP_Task(sp);
++        return;
+     }
+ 
++    sp->regs[SP_STATUS_REG] |=
++        SP_STATUS_TASKDONE | SP_STATUS_BROKE | SP_STATUS_HALT;
++
+     if ((sp->regs[SP_STATUS_REG] & SP_STATUS_INTR_BREAK) != 0)
+     {
+         raise_rcp_interrupt(sp->mi, MI_INTR_SP);
+diff --git a/mupen64plus-core/src/device/rcp/rsp/rsp_core.h b/mupen64plus-core/src/device/rcp/rsp/rsp_core.h
+index 7db6923..fe63ce2 100644
+--- a/mupen64plus-core/src/device/rcp/rsp/rsp_core.h
++++ b/mupen64plus-core/src/device/rcp/rsp/rsp_core.h
+@@ -97,6 +97,7 @@ struct rsp_core
+     uint32_t regs[SP_REGS_COUNT];
+     uint32_t regs2[SP_REGS2_COUNT];
+     uint32_t rsp_task_locked;
++    uint32_t rsp_task_irq; /* the task asked for an interrupt and is not at its end */
+ 
+     struct mi_controller* mi;
+     struct rdp_core* dp;

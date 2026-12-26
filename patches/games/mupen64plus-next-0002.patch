@@ -1,0 +1,30 @@
+new_dynarec: run code from the cartridge
+
+libdragon's start code runs its last stage from the cartridge itself (0xb0001000 and up), so that all of memory is free
+for the program. The recompiler stopped there with "Compile at bogus memory address".
+
+diff --git a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+index 4f4150b..35d8c67 100644
+--- a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
++++ b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+@@ -2411,6 +2411,8 @@ u_int verify_dirty(struct ll_entry * head)
+     source=(void *)((uintptr_t)g_dev.rdram.dram+head->start-0xa0000000);
+   }else if((int)head->start>=0xa4000000&&(int)head->start<0xa4001000) {
+     source=(void *)((uintptr_t)g_dev.sp.mem+head->start-0xa4000000);
++  }else if(head->start>=0xb0000000&&head->start-0xb0000000<g_dev.cart.cart_rom.rom_size) {
++    source=(void *)((uintptr_t)g_dev.cart.cart_rom.rom+head->start-0xb0000000);
+   }else if((int)head->start>=0x80000000&&(int)head->start<0x80800000) {
+     source=(void *)((uintptr_t)g_dev.rdram.dram+head->start-(uintptr_t)0x80000000);
+   }
+@@ -8900,6 +8902,11 @@ int new_recompile_block(int addr)
+     source = (u_int *)((uintptr_t)g_dev.sp.mem+start-0xa4000000);
+     pagelimit = 0xa4001000;
+   }
++  else if ((u_int)addr >= 0xb0000000 && (u_int)addr-0xb0000000 < g_dev.cart.cart_rom.rom_size) {
++    // Code that runs from the cartridge, uncached (the last stage of libdragon's start code)
++    source = (u_int *)((uintptr_t)g_dev.cart.cart_rom.rom+start-0xb0000000);
++    pagelimit = 0xb0000000+(u_int)(g_dev.cart.cart_rom.rom_size&~(size_t)3);
++  }
+   else if ((int)addr >= 0x80000000 && (int)addr < 0x80800000) {
+     source = (u_int *)((uintptr_t)g_dev.rdram.dram+start-(uintptr_t)0x80000000);
+     pagelimit = 0x80800000;

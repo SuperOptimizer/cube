@@ -1,0 +1,27 @@
+GLideN64: the width of an image has 10 bits
+
+libdragon keeps the height in the bits above it, which the RDP ignores. With 12 bits a width of 320 became 3392,
+and one filled background ran over the program's memory.
+
+diff --git a/GLideN64/src/RDP.cpp b/GLideN64/src/RDP.cpp
+index 4a1bebf..9573a60 100644
+--- a/GLideN64/src/RDP.cpp
++++ b/GLideN64/src/RDP.cpp
+@@ -26,7 +26,7 @@ void RDP_SetCImg( u32 w0, u32 w1 )
+ {
+ 	gDPSetColorImage( _SHIFTR( w0, 21,  3 ),		// fmt
+ 					  _SHIFTR( w0, 19,  2 ),		// siz
+-					  _SHIFTR( w0,  0, 12 ) + 1,	// width
++					  _SHIFTR( w0,  0, 10 ) + 1,	// width
+ 					  w1 );							// img
+ }
+ 
+@@ -39,7 +39,7 @@ void RDP_SetTImg( u32 w0, u32 w1 )
+ {
+ 	gDPSetTextureImage( _SHIFTR( w0, 21,  3),		// fmt
+ 						_SHIFTR( w0, 19,  2 ),		// siz
+-						_SHIFTR( w0,  0, 12 ) + 1,	// width
++						_SHIFTR( w0,  0, 10 ) + 1,	// width
+ 						w1 );						// img
+ }
+ 

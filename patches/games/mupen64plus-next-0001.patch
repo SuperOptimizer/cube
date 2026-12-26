@@ -1,0 +1,230 @@
+new_dynarec: BLTZAL, BGEZAL and their likely variants
+
+With a register other than $0 the condition was left out (the "FIXME (BxxZAL)"), so the call was always made.
+libdragon's start code unpacks programs with BGEZAL; every recent homebrew program ended in
+"oops, branch at end of block with no delay slot". The return address is saved whether or not the branch is taken,
+also when the branch comes before its delay slot, or the slot is on the next page.
+
+diff --git a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+index 1e8f261..4f4150b 100644
+--- a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
++++ b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+@@ -3785,6 +3785,21 @@ static void pagespan_alloc(struct regstat *current,int i)
+     }
+   }
+   else
++  if(opcode[i]==1) // BLTZ/BGEZ and all their variants
++  {
++    if(rs1[i]) alloc_reg(current,i,rs1[i]);
++    if(!((current->is32>>rs1[i])&1))
++    {
++      if(rs1[i]) alloc_reg64(current,i,rs1[i]);
++    }
++    if(rt1[i]==31)
++    {
++      alloc_reg(current,i,31);
++      dirty_reg(current,31);
++      current->is32|=1LL<<31;
++    }
++  }
++  else
+   if(opcode[i]==0x11) // BC1
+   {
+     alloc_reg(current,i,FSREG);
+@@ -7750,9 +7765,6 @@ static void sjump_assemble(int i,struct regstat *i_regs)
+   if(i>(ba[i]-start)>>2) invert=1;
+   #endif
+ 
+-  //if(opcode2[i]>=0x10) return; // FIXME (BxxZAL)
+-  assert(opcode2[i]<0x10||rs1[i]==0); // FIXME (BxxZAL)
+-
+   if(ooo[i]) {
+     s1l=get_reg(branch_regs[i].regmap,rs1[i]);
+     s1h=get_reg(branch_regs[i].regmap,rs1[i]|64);
+@@ -7845,7 +7857,7 @@ static void sjump_assemble(int i,struct regstat *i_regs)
+       if(!only32)
+       {
+         assert(s1h>=0);
+-        if(opcode2[i]==0) // BLTZ
++        if((opcode2[i]&0xf)==0) // BLTZ/BLTZAL
+         {
+           emit_test(s1h,s1h);
+           if(invert){
+@@ -7856,7 +7868,7 @@ static void sjump_assemble(int i,struct regstat *i_regs)
+             emit_js(0);
+           }
+         }
+-        if(opcode2[i]==1) // BGEZ
++        if((opcode2[i]&0xf)==1) // BGEZ/BGEZAL
+         {
+           emit_test(s1h,s1h);
+           if(invert){
+@@ -7871,7 +7883,7 @@ static void sjump_assemble(int i,struct regstat *i_regs)
+       else
+       {
+         assert(s1l>=0);
+-        if(opcode2[i]==0) // BLTZ
++        if((opcode2[i]&0xf)==0) // BLTZ/BLTZAL
+         {
+           emit_test(s1l,s1l);
+           if(invert){
+@@ -7882,7 +7894,7 @@ static void sjump_assemble(int i,struct regstat *i_regs)
+             emit_js(0);
+           }
+         }
+-        if(opcode2[i]==1) // BGEZ
++        if((opcode2[i]&0xf)==1) // BGEZ/BGEZAL
+         {
+           emit_test(s1l,s1l);
+           if(invert){
+@@ -7937,17 +7949,22 @@ static void sjump_assemble(int i,struct regstat *i_regs)
+     // In-order execution (branch first)
+     //DebugMessage(M64MSG_VERBOSE, "IOE");
+     intptr_t nottaken=0;
++    if(rt1[i]==31) {
++      // Save the PC even if the branch is not taken
++      int rt=get_reg(i_regmap,31);
++      if(rt>=0) emit_movimm(start+i*4+8,rt); // PC into link register
++    }
+     if(!unconditional) {
+       if(!only32)
+       {
+         assert(s1h>=0);
+-        if((opcode2[i]&0x1d)==0) // BLTZ/BLTZL
++        if((opcode2[i]&0xd)==0) // BLTZ/BLTZL/BLTZAL/BLTZALL
+         {
+           emit_test(s1h,s1h);
+           nottaken=(intptr_t)out;
+           emit_jns(1);
+         }
+-        if((opcode2[i]&0x1d)==1) // BGEZ/BGEZL
++        if((opcode2[i]&0xd)==1) // BGEZ/BGEZL/BGEZAL/BGEZALL
+         {
+           emit_test(s1h,s1h);
+           nottaken=(intptr_t)out;
+@@ -7957,13 +7974,13 @@ static void sjump_assemble(int i,struct regstat *i_regs)
+       else
+       {
+         assert(s1l>=0);
+-        if((opcode2[i]&0x1d)==0) // BLTZ/BLTZL
++        if((opcode2[i]&0xd)==0) // BLTZ/BLTZL/BLTZAL/BLTZALL
+         {
+           emit_test(s1l,s1l);
+           nottaken=(intptr_t)out;
+           emit_jns(1);
+         }
+-        if((opcode2[i]&0x1d)==1) // BGEZ/BGEZL
++        if((opcode2[i]&0xd)==1) // BGEZ/BGEZL/BGEZAL/BGEZALL
+         {
+           emit_test(s1l,s1l);
+           nottaken=(intptr_t)out;
+@@ -8286,7 +8303,8 @@ static void pagespan_assemble(int i,struct regstat *i_regs)
+     {
+       if(hr!=EXCLUDE_REG && hr!=HOST_CCREG &&
+          (i_regs->regmap[hr]&63)!=rs1[i] &&
+-         (i_regs->regmap[hr]&63)!=rs2[i] )
++         (i_regs->regmap[hr]&63)!=rs2[i] &&
++         (rt1[i]!=31 || (i_regs->regmap[hr]&63)!=31) )
+       {
+         addr=hr++;break;
+       }
+@@ -8297,7 +8315,8 @@ static void pagespan_assemble(int i,struct regstat *i_regs)
+   {
+     if(hr!=EXCLUDE_REG && hr!=HOST_CCREG && hr!=HOST_BTREG &&
+        (i_regs->regmap[hr]&63)!=rs1[i] &&
+-       (i_regs->regmap[hr]&63)!=rs2[i] )
++       (i_regs->regmap[hr]&63)!=rs2[i] &&
++         (rt1[i]!=31 || (i_regs->regmap[hr]&63)!=31) )
+     {
+       alt=hr++;break;
+     }
+@@ -8309,7 +8328,8 @@ static void pagespan_assemble(int i,struct regstat *i_regs)
+     {
+       if(hr!=EXCLUDE_REG && hr!=HOST_CCREG && hr!=HOST_BTREG &&
+          (i_regs->regmap[hr]&63)!=rs1[i] &&
+-         (i_regs->regmap[hr]&63)!=rs2[i] )
++         (i_regs->regmap[hr]&63)!=rs2[i] &&
++         (rt1[i]!=31 || (i_regs->regmap[hr]&63)!=31) )
+       {
+         ntaddr=hr;break;
+       }
+@@ -8472,28 +8492,34 @@ static void pagespan_assemble(int i,struct regstat *i_regs)
+     else emit_jl(0);
+     if(taken) set_jump_target(taken,(intptr_t)out);
+   }
+-  if((opcode[i]==1)&&(opcode2[i]==0)) // BLTZ
++  if(opcode[i]==1&&rt1[i]==31) { // BxxZAL
++    // Save the PC even if the branch is not taken
++    int rt=get_reg(i_regs->regmap,31);
++    assert(rt>=0);
++    emit_movimm(start+i*4+8,rt);
++  }
++  if((opcode[i]==1)&&((opcode2[i]&0xf)==0)) // BLTZ
+   {
+     emit_mov2imm_compact(ba[i],alt,start+i*4+8,addr);
+     if(s1h>=0) emit_test(s1h,s1h);
+     else emit_test(s1l,s1l);
+     emit_cmovs_reg(alt,addr);
+   }
+-  if((opcode[i]==1)&&(opcode2[i]==1)) // BGEZ
++  if((opcode[i]==1)&&((opcode2[i]&0xf)==1)) // BGEZ
+   {
+     emit_mov2imm_compact(ba[i],addr,start+i*4+8,alt);
+     if(s1h>=0) emit_test(s1h,s1h);
+     else emit_test(s1l,s1l);
+     emit_cmovs_reg(alt,addr);
+   }
+-  if((opcode[i]==1)&&(opcode2[i]==2)) // BLTZL
++  if((opcode[i]==1)&&((opcode2[i]&0xf)==2)) // BLTZL
+   {
+     if(s1h>=0) emit_test(s1h,s1h);
+     else emit_test(s1l,s1l);
+     nottaken=(intptr_t)out;
+     emit_jns(0);
+   }
+-  if((opcode[i]==1)&&(opcode2[i]==3)) // BGEZL
++  if((opcode[i]==1)&&((opcode2[i]&0xf)==3)) // BGEZL
+   {
+     if(s1h>=0) emit_test(s1h,s1h);
+     else emit_test(s1l,s1l);
+@@ -9919,7 +9945,7 @@ int new_recompile_block(int addr)
+               //#ifdef REG_PREFETCH
+               //alloc_reg(&current,i,PTEMP);
+               //#endif
+-              //current.is32|=1LL<<rt1[i];
++              current.is32|=1LL<<rt1[i];
+             }
+             if(rs1[i]&&(rs1[i]==rt1[i+1]||rs1[i]==rt2[i+1])) {
+               // The delay slot overwrites the branch condition.
+@@ -9941,8 +9967,13 @@ int new_recompile_block(int addr)
+           }
+           else
+           // Don't alloc the delay slot yet because we might not execute it
+-          if((opcode2[i]&0x1E)==0x2) // BLTZL/BGEZL
++          if((opcode2[i]&0x0E)==0x2) // BLTZL/BGEZL/BLTZALL/BGEZALL
+           {
++            if (rt1[i]==31) {
++              alloc_reg(&current,i,31);
++              dirty_reg(&current,31);
++              current.is32|=1LL<<31;
++            }
+             current.isconst=0;
+             current.wasconst=0;
+             regs[i].wasconst=0;
+@@ -10323,7 +10354,7 @@ int new_recompile_block(int addr)
+           }
+           else
+           // Alloc the delay slot in case the branch is taken
+-          if((opcode2[i-1]&0x1E)==2) // BLTZL/BGEZL
++          if((opcode2[i-1]&0x0E)==2) // BLTZL/BGEZL/BLTZALL/BGEZALL
+           {
+             memcpy(&branch_regs[i-1],&current,sizeof(current));
+             branch_regs[i-1].u=(branch_unneeded_reg[i-1]&~((1LL<<rs1[i])|(1LL<<rs2[i])|(1LL<<rt1[i])|(1LL<<rt2[i])))|1;
+@@ -10337,7 +10368,6 @@ int new_recompile_block(int addr)
+             dirty_reg(&current,CCREG);
+             memcpy(&branch_regs[i-1].regmap_entry,&branch_regs[i-1].regmap,sizeof(current.regmap));
+           }
+-          // FIXME: BLTZAL/BGEZAL
+           if(opcode2[i-1]&0x10) { // BxxZAL
+             alloc_reg(&branch_regs[i-1],i-1,31);
+             dirty_reg(&branch_regs[i-1],31);

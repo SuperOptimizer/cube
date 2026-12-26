@@ -1,0 +1,72 @@
+rcp: address registers of 24 bits
+
+The addresses of the sound and of the RDP's lists have 24 bits. libdragon writes uncached addresses (0xa0...) there: the sound was read
+from far outside of the memory (a crash), and angrylion ran over all of the memory from a start without to an end with the upper bits.
+
+diff --git a/mupen64plus-core/src/device/rcp/ai/ai_controller.c b/mupen64plus-core/src/device/rcp/ai/ai_controller.c
+index c494f5c..116b344 100644
+--- a/mupen64plus-core/src/device/rcp/ai/ai_controller.c
++++ b/mupen64plus-core/src/device/rcp/ai/ai_controller.c
+@@ -219,6 +219,7 @@ void write_ai_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask
+     if (reg < AI_REGS_COUNT)
+     {
+         masked_write(&ai->regs[reg], value, mask);
++        if (reg == AI_DRAM_ADDR_REG) ai->regs[reg] &= 0xfffff8; /* the register has no more bits */
+     }
+ }
+ 
+diff --git a/mupen64plus-core/src/device/rcp/rdp/rdp_core.c b/mupen64plus-core/src/device/rcp/rdp/rdp_core.c
+index 6b8ec28..59ebaa9 100644
+--- a/mupen64plus-core/src/device/rcp/rdp/rdp_core.c
++++ b/mupen64plus-core/src/device/rcp/rdp/rdp_core.c
+@@ -107,6 +107,7 @@ void write_dpc_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mas
+     }
+ 
+     masked_write(&dp->dpc_regs[reg], value, mask);
++    if (reg == DPC_START_REG || reg == DPC_END_REG) dp->dpc_regs[reg] &= 0xfffff8; /* the registers have no more bits */
+ 
+     switch(reg)
+     {
+diff --git a/mupen64plus-rsp-cxd4/su.c b/mupen64plus-rsp-cxd4/su.c
+index 96613ac..308d18a 100644
+--- a/mupen64plus-rsp-cxd4/su.c
++++ b/mupen64plus-rsp-cxd4/su.c
+@@ -143,7 +143,7 @@ static void MT_SP_RESERVED(unsigned int rt)
+ }
+ static void MT_CMD_START(unsigned int rt)
+ {
+-    const u32 source = SR[rt] & 0xFFFFFFF8ul; /* Funnelcube demo by marshallh */
++    const u32 source = SR[rt] & 0x00FFFFF8ul; /* Funnelcube demo by marshallh */
+ 
+     if (GET_RCP_REG(DPC_BUFBUSY_REG)) /* lock hazards not implemented */
+         message("MTC0\nCMD_START");
+@@ -157,7 +157,7 @@ static void MT_CMD_END(unsigned int rt)
+ {
+     if (GET_RCP_REG(DPC_BUFBUSY_REG))
+         message("MTC0\nCMD_END"); /* This is just CA-related. */
+-    GET_RCP_REG(DPC_END_REG) = SR[rt] & 0xFFFFFFF8ul;
++    GET_RCP_REG(DPC_END_REG) = SR[rt] & 0x00FFFFF8ul;
+     if (GET_RSP_INFO(ProcessRdpList) == NULL) /* zilmar GFX #1.2 */
+         return;
+     GET_RSP_INFO(ProcessRdpList)();
+diff --git a/mupen64plus-rsp-paraLLEl/rsp/cp0.cpp b/mupen64plus-rsp-paraLLEl/rsp/cp0.cpp
+index 6647d58..de1a508 100644
+--- a/mupen64plus-rsp-paraLLEl/rsp/cp0.cpp
++++ b/mupen64plus-rsp-paraLLEl/rsp/cp0.cpp
+@@ -263,14 +263,14 @@ extern "C"
+ 			fprintf(stderr, "CMD_START 0x%x\n", val & 0xfffffff8u);
+ #endif
+ 			*rsp->cp0.cr[CP0_REGISTER_CMD_START] = *rsp->cp0.cr[CP0_REGISTER_CMD_CURRENT] =
+-			    *rsp->cp0.cr[CP0_REGISTER_CMD_END] = val & 0xfffffff8u;
++			    *rsp->cp0.cr[CP0_REGISTER_CMD_END] = val & 0xfffff8u;
+ 			break;
+ 
+ 		case CP0_REGISTER_CMD_END:
+ #ifdef INTENSE_DEBUG
+ 			fprintf(stderr, "CMD_END 0x%x\n", val & 0xfffffff8u);
+ #endif
+-			*rsp->cp0.cr[CP0_REGISTER_CMD_END] = val & 0xfffffff8u;
++			*rsp->cp0.cr[CP0_REGISTER_CMD_END] = val & 0xfffff8u;
+ 
+ #ifdef PARALLEL_INTEGRATION
+ 			RSP::rsp.ProcessRdpList();

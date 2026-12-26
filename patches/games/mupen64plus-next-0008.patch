@@ -1,0 +1,87 @@
+rsp-hle: programs of another kind go to paraLLEl-RSP
+
+The way for them (HleForwardTask) was there, but empty. libdragon's programs need it, and each of them left another entry in
+a table of 16 without a check, which ended in a crash. Now they work with the core's default settings.
+
+diff --git a/mupen64plus-rsp-hle/src/hle.c b/mupen64plus-rsp-hle/src/hle.c
+index 4e65113..e6e1370 100644
+--- a/mupen64plus-rsp-hle/src/hle.c
++++ b/mupen64plus-rsp-hle/src/hle.c
+@@ -57,6 +57,8 @@ static void dump_unknown_task(struct hle_t* hle, unsigned int uc_start);
+ static void dump_unknown_non_task(struct hle_t* hle, unsigned int uc_start);
+ #endif
+ 
++static unsigned int sum_bytes(const unsigned char *bytes, unsigned int size);
++
+ /* Global functions */
+ void hle_init(struct hle_t* hle,
+     unsigned char* dram,
+@@ -108,6 +110,10 @@ void hle_init(struct hle_t* hle,
+ 
+ void hle_execute(struct hle_t* hle)
+ {
++    /* The library's tasks begin at 0. What goes on from elsewhere is a program of its own kind. */
++    if ((*hle->sp_pc & 0xffc) != 0 && sum_bytes(hle->imem, 44) != 0x9e2 && HleForwardTask(hle->user_defined) == 0)
++        return;
++
+     uint32_t uc_start = *dmem_u32(hle, TASK_UCODE);
+     uint32_t uc_dstart = *dmem_u32(hle, TASK_UCODE_DATA);
+     uint32_t uc_dsize = *dmem_u32(hle, TASK_UCODE_DATA_SIZE);
+@@ -129,6 +135,8 @@ void hle_execute(struct hle_t* hle)
+ 
+     if (!match)
+     {
++        if (cached_ucodes->count == CACHED_UCODES_MAX_SIZE)
++            cached_ucodes->count = 0; /* full: begin again */
+         info = &cached_ucodes->infos[cached_ucodes->count];
+         info->uc_start = uc_start;
+         info->uc_dstart = uc_dstart;
+diff --git a/mupen64plus-rsp-hle/src/plugin.c b/mupen64plus-rsp-hle/src/plugin.c
+index f1c7928..66d22cd 100644
+--- a/mupen64plus-rsp-hle/src/plugin.c
++++ b/mupen64plus-rsp-hle/src/plugin.c
+@@ -142,9 +142,20 @@ void HleShowCFB(void* UNUSED(user_defined))
+     (*l_ShowCFB)();
+ }
+ 
++#ifdef HAVE_PARALLEL_RSP
++EXPORT unsigned int CALL parallelRSPDoRspCycles(unsigned int Cycles);
++EXPORT void CALL parallelRSPInitiateRSP(RSP_INFO Rsp_Info, unsigned int *CycleCount);
++EXPORT void CALL parallelRSPRomClosed(void);
++#endif
++
+ int HleForwardTask(void* user_defined)
+ {
++#ifdef HAVE_PARALLEL_RSP
++    parallelRSPDoRspCycles(0xffffffff);
++    return 0;
++#else
+     return -1;
++#endif
+ }
+ 
+ /* DLL-exported functions */
+@@ -223,9 +234,9 @@ EXPORT void CALL hleInitiateRSP(RSP_INFO Rsp_Info, unsigned int* CycleCount)
+     g_hle.hle_aud = 0;
+     
+     /* notify fallback plugin */
+-    /*if (l_InitiateRSP) {
+-        l_InitiateRSP(Rsp_Info, CycleCount);
+-    }*/
++#ifdef HAVE_PARALLEL_RSP
++    parallelRSPInitiateRSP(Rsp_Info, CycleCount);
++#endif
+ }
+ 
+ EXPORT void CALL hleRomClosed(void)
+@@ -233,7 +244,7 @@ EXPORT void CALL hleRomClosed(void)
+      g_hle.cached_ucodes.count = 0;
+      
+     /* notify fallback plugin */
+-    /*if (l_RomClosed) {
+-        l_RomClosed();
+-    }*/
++#ifdef HAVE_PARALLEL_RSP
++    parallelRSPRomClosed();
++#endif
+ }

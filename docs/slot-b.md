@@ -90,8 +90,9 @@ takes it back. The panel sits a quarter turn round, so the output is turned by 2
 ### Games
 
 `scripts/retroarch.sh` builds RetroArch as released, with only what the Cube uses (Wayland,
-OpenGL ES 3, ALSA, the pad), and `slotb/games/build.sh` adds 17 of Alpine's emulators:
-`$CUBE_WORK/games/games.tar.xz`, 11 MB. That does not fit into the slot B image beside the
+OpenGL ES 3, ALSA, the pad), `scripts/cores.sh` the Nintendo 64 emulator, and
+`slotb/games/build.sh` adds 17 of Alpine's emulators:
+`$CUBE_WORK/games/games.tar.xz`, 12 MB. That does not fit into the slot B image beside the
 desktop, so it goes over the USB network for now, before the desktop is started:
 
 ```sh
@@ -106,6 +107,34 @@ at the next restart.
 Tried on the Cube with a pretended pad: 2048, and free programs for the Game Boy, the GBA
 and the NES, at 60 frames a second with none dropped. The other emulators are not tried.
 There is no sound in games yet: nothing starts the sound hardware for them.
+
+#### Nintendo 64
+
+Mupen64Plus-Next, with the N64's processor translated to ARM and GLideN64 on the Mali. As
+released it ran none of the newer homebrew here. `patches/games` has what was missing (the
+patches are under the emulator's own GPL-2.0):
+
+1. A conditional call (`bgezal`) was always made.
+2. Code that runs from the cartridge itself was refused.
+3. Interrupts that a program on the signal processor asks for got lost.
+4. A 64-bit shift of which only the lower half is used became an illegal instruction.
+5. The drawing chip's interrupt came with every list, finished or not.
+6. GLideN64 read the width of a picture with two bits too many and painted over the program.
+7. Addresses for the sound and the drawing lists were not cut to the chip's 24 bits.
+8. Programs that are none of Nintendo's own kind now go to the full signal processor
+   emulator by themselves, so nothing needs to be set per game.
+
+Tried with a pretended pad and the default settings, at 60 frames a second, 68 % of one
+core, 40 degrees, fan off: FlappyBird 1.7, sblobber64, Platform64, and Kumi-Daiko Beatoff 64
+for a whole round. The last two use Nintendo's library, as commercial games do.
+**No commercial game has been tried.**
+
+- FissionFailure64 paints part of its picture into memory, and GLideN64 does not show that
+  part. With "RDP Plugin" on Angrylion it is right, at about 43 frames a second.
+- Angrylion draws exactly, on the processors: 36 to 60 frames a second here. One program
+  (eggmagic64) stays black with it, without the patches as well.
+- The N64brew Game Jam 2024 ROM stops at its start: it looks for flash cartridges with
+  64-bit addresses, which this emulator does not have.
 
 ### The fan
 
