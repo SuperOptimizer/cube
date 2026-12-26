@@ -90,9 +90,9 @@ takes it back. The panel sits a quarter turn round, so the output is turned by 2
 ### Games
 
 `scripts/retroarch.sh` builds RetroArch as released, with only what the Cube uses (Wayland,
-OpenGL ES 3, ALSA, the pad), `scripts/cores.sh` the Nintendo 64 emulator, and
+OpenGL ES 3, ALSA, the pad), `scripts/cores.sh` the emulators for the Nintendo 64 and the PlayStation 2, and
 `slotb/games/build.sh` adds 17 of Alpine's emulators:
-`$CUBE_WORK/games/games.tar.xz`, 12 MB. That does not fit into the slot B image beside the
+`$CUBE_WORK/games/games.tar.xz`, 19 MB. That does not fit into the slot B image beside the
 desktop, so it goes over the USB network for now, before the desktop is started:
 
 ```sh
@@ -135,6 +135,31 @@ for a whole round. The last two use Nintendo's library, as commercial games do.
   (eggmagic64) stays black with it, without the patches as well.
 - The N64brew Game Jam 2024 ROM stops at its start: it looks for flash cartridges with
   64-bit addresses, which this emulator does not have.
+
+#### PlayStation 2
+
+[ARMSX2](https://github.com/ARMSX2/ARMSX2), which is PCSX2 with translators for ARM64
+(PCSX2 itself has them for x86 only), as a RetroArch core. It draws with OpenGL ES 3.1:
+Mesa has no Vulkan for this generation of Mali. `patches/games/armsx2-0001.patch` is what
+Alpine's C library needed.
+
+It wants a BIOS. **Put the one of your own console into `/home/cube/games/system/pcsx2/bios`.**
+For as long as there is none, `games` gives it
+[OpenPS2BIOS](https://github.com/TamaribaEmu/OpenPS2BIOS), a free one (MIT, no Sony code in
+it, and by its own words not a clean-room work), built from source here. It starts programs
+and discs, but it is experimental, and has no system menu and no modules or fonts of Sony's.
+
+Tried with a pretended pad, the free BIOS and the default settings: four 3D examples of the
+PS2 development kit (one of them on the vector unit, 60 frames a second for two minutes,
+1.4 cores, 40 degrees, fan off; three of them compared with the exact software renderer,
+which gives the same picture); and a program of ours, started from a disc image, that shows buttons and sticks, with saving
+and loading. **No commercial game has been tried**, and they ask far more of the processors
+than these do; expect the heavier ones to be too slow.
+
+- Many small pictures a frame are slow with OpenGL: our program draws its text that way, 34
+  frames a second, and 60 with "GS Renderer" on Software.
+- A game on DVD has up to 4.7 GB, and everything in `/home/cube` is in memory, with 3.5 GB
+  free. Packed as `.chd` many fit. A microSD card is the real answer.
 
 ### The fan
 

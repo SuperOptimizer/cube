@@ -3,5 +3,8 @@
 export PATH=$PATH:/usr/local/bin
 pad() { [ ! -p /run/pad-mouse ] || timeout 1 sh -c "echo $1 > /run/pad-mouse"; }
 c=$HOME/.config/retroarch; [ -e "$c/retroarch.cfg" ] || { mkdir -p "$c" "$HOME/games/saves" "$HOME/games/pictures"; cp /etc/retroarch.cfg "$c/"; }
+# PlayStation 2: the free BIOS, for as long as there is none of a console in this directory
+b=$HOME/games/system/pcsx2/bios; f=/usr/share/openps2bios/OpenPS2BIOS.bin
+if [ -e $f ]; then mkdir -p "$b"; if ls "$b" | grep -qvE '^OpenPS2BIOS|\.(nvm|mec|NVM|MEC)$'; then rm -f "$b/OpenPS2BIOS.bin"; else ln -sfn $f "$b/OpenPS2BIOS.bin"; fi; fi
 pad game; trap 'pad mouse' EXIT
 retroarch "$@"
