@@ -1,0 +1,397 @@
+libretro: close the GS before the frontend takes the Vulkan device away
+
+RetroArch calls context_destroy before retro_unload_game, while the GS thread
+still draws. The core dropped the frontend's interface there: a queue submit
+that was under way took the lock of the queue and never gave it back, and
+RetroArch waited for it for ever. That happened with two of three attempts to
+quit.
+
+And with cache_context the frontend keeps the device when it builds its video
+driver anew (full screen on and off, a new frame rate), but not the interface,
+and says nothing. The core went on with a pointer to freed memory, and crashed.
+
+GL has what it takes: the CPU thread closes the GS, keeps its state, and waits
+for the next context. Do the same with Vulkan. The negotiation, which opens the
+GS, then loads the library again if need be, and wraps its functions again.
+
+VMManager takes a GS that is open before the game for that of the fullscreen UI,
+and resets it at the end. It can be closed by now.
+
+diff --git a/pcsx2-libretro/Main.cpp b/pcsx2-libretro/Main.cpp
+index 0a3a67a..2d1e2fe 100644
+--- a/pcsx2-libretro/Main.cpp
++++ b/pcsx2-libretro/Main.cpp
+@@ -154,8 +154,8 @@ namespace LibretroCore
+ 	static bool InitializeConfig();
+ 	static void CPUThreadMain(VMBootParameters initial_params);
+ 	static void DrainCPUThreadQueue();
+-	static void WaitForGLContext();
+-	static bool IsGLContextLost();
++	static void WaitForContext();
++	static bool IsContextLost();
+ 
+ 	// Placeholder frame while there is no real presentation path (M2).
+ 	static constexpr u32 kFrameWidth = 640;
+@@ -188,9 +188,11 @@ namespace LibretroCore
+ 	};
+ 	static std::atomic<CPUThreadStart> s_cpu_thread_start{CPUThreadStart::Pending};
+ 	static std::atomic<bool> s_context_ready{false};
+-	// The CPU thread is in WaitForGLContext() with the GS closed. Under s_cpu_queue_lock, as the changes of
+-	// s_context_ready are with GL.
+-	static bool s_waits_for_gl_context = false;
++	// The CPU thread is in WaitForContext(), and whatever used the last context is closed. Under s_cpu_queue_lock, as
++	// the changes of s_context_ready are.
++	static bool s_waits_for_context = false;
++	// The frontend took a context away and has not given a new one. Under s_cpu_queue_lock too.
++	static bool s_context_taken = false;
+ } // namespace LibretroCore
+ 
+ // Settings persistence (INI under the frontend's system directory).
+@@ -535,7 +537,7 @@ void Host::PumpMessagesOnCPUThread()
+ {
+ 	if (s_shutdown_requested.load(std::memory_order_acquire) && VMManager::HasValidVM())
+ 		VMManager::SetState(VMState::Stopping);
+-	else if (LibretroCore::IsGLContextLost() && VMManager::GetState() == VMState::Running)
++	else if (LibretroCore::IsContextLost() && VMManager::GetState() == VMState::Running)
+ 		VMManager::SetState(VMState::Paused); // back to CPUThreadMain, which closes the GS
+ 
+ 	LibretroCore::DrainCPUThreadQueue();
+@@ -708,50 +710,62 @@ END_HOTKEY_LIST()
+ // CPU thread
+ //////////////////////////////////////////////////////////////////////////
+ 
+-bool LibretroCore::IsGLContextLost()
++bool LibretroCore::IsContextLost()
+ {
+-	return s_hw_render_gl && !s_context_ready.load(std::memory_order_acquire);
++	return (s_hw_render_gl || s_hw_render_vulkan) && !s_context_ready.load(std::memory_order_acquire);
+ }
+ 
+-// The GS draws in a context that shares the frontend's, so it can only be open while the frontend has one. When the
+-// frontend takes its context away, to unload the game or to rebuild its video, this closes the GS and keeps its state,
+-// and the game waits here for the next context. A game that has not booted yet waits here for the first one.
+-void LibretroCore::WaitForGLContext()
++// The GS draws in a context that shares the frontend's, or on the frontend's Vulkan device, so it can only be open while
++// the frontend has one. When the frontend takes its context away, to unload the game or to rebuild its video, this
++// closes the GS and keeps its state, and the game waits here for the next context. A game that has not booted yet waits
++// here for the first one.
++void LibretroCore::WaitForContext()
+ {
+-	const bool was_open = MTGS::IsOpen();
++	bool was_open = false;
+ 	std::vector<u8> gs_state;
+ 	freezeData fd = {};
+ 	MTGS::FreezeData freeze = {&fd, 0};
+-	if (was_open)
+-	{
+-		if (VMManager::GetState() == VMState::Running)
+-			VMManager::SetState(VMState::Paused);
+-		if (THREAD_VU1)
+-			vu1Thread.WaitVU();
+-
+-		MTGS::Freeze(FreezeAction::Size, freeze);
+-		gs_state.resize(fd.size);
+-		fd.data = gs_state.data();
+-		MTGS::Freeze(FreezeAction::Save, freeze);
+-		MTGS::WaitForClose();
+-	}
+ 
++	std::unique_lock<std::mutex> lock(s_cpu_queue_lock);
++	while (IsContextLost() && !s_shutdown_requested.load(std::memory_order_acquire))
+ 	{
+-		std::unique_lock<std::mutex> lock(s_cpu_queue_lock);
+-		s_waits_for_gl_context = true;
++		// With Vulkan the frontend's thread opens the GS, ahead of the context: that one has to stay.
++		if (MTGS::IsOpen() && (s_hw_render_gl || s_context_taken))
++		{
++			lock.unlock();
++			if (!was_open)
++			{
++				if (VMManager::GetState() == VMState::Running)
++					VMManager::SetState(VMState::Paused);
++				if (THREAD_VU1)
++					vu1Thread.WaitVU();
++
++				MTGS::Freeze(FreezeAction::Size, freeze);
++				gs_state.resize(fd.size);
++				fd.data = gs_state.data();
++				MTGS::Freeze(FreezeAction::Save, freeze);
++				was_open = true;
++			}
++			MTGS::WaitForClose();
++			lock.lock();
++			continue;
++		}
++
++		s_waits_for_context = true;
+ 		s_cpu_queue_cv.notify_all();
+ 		// What is queued meanwhile stays queued: a save state needs the GS.
+-		while (IsGLContextLost() && !s_shutdown_requested.load(std::memory_order_acquire))
++		while (s_waits_for_context && !s_shutdown_requested.load(std::memory_order_acquire))
+ 			s_cpu_queue_cv.wait_for(lock, std::chrono::milliseconds(100));
+-		s_waits_for_gl_context = false;
++		s_waits_for_context = false;
+ 	}
++	lock.unlock();
+ 
+ 	if (!was_open || s_shutdown_requested.load(std::memory_order_acquire))
+ 		return;
+ 
+ 	if (!MTGS::WaitForOpen())
+ 	{
+-		s_end_reason = "The GS could not open on the frontend's new GL context.";
++		s_end_reason = "The GS could not open on the frontend's new context.";
+ 		Console.Error(s_end_reason);
+ 		s_shutdown_requested.store(true, std::memory_order_release);
+ 		return;
+@@ -780,14 +794,9 @@ void LibretroCore::CPUThreadMain(VMBootParameters initial_params)
+ 	VMManager::ApplySettings();
+ 	s_cpu_thread_start.store(CPUThreadStart::Ready, std::memory_order_release);
+ 
+-	// With Vulkan HW render the boot has to wait for the frontend's context
+-	// negotiation + context_reset; booting earlier would open MTGS before
+-	// VKLibretro::Init holds the shared instance. With GL it waits too, in the
+-	// loop below.
+-	while (s_hw_render_vulkan && !s_context_ready.load(std::memory_order_acquire) &&
+-			!s_shutdown_requested.load(std::memory_order_acquire))
+-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+-
++	// With HW render the boot waits for the frontend's context, in the loop
++	// below; booting earlier would open MTGS before there is a GL context to
++	// share, or before VKLibretro::Init holds the shared instance.
+ 	std::fprintf(stderr, "[libretro] CPU thread: entering VM state machine (boot file: %s)\n",
+ 		initial_params.filename.c_str());
+ 
+@@ -796,9 +805,9 @@ void LibretroCore::CPUThreadMain(VMBootParameters initial_params)
+ 	while (!s_shutdown_requested.load(std::memory_order_acquire))
+ 	{
+ 		DrainCPUThreadQueue();
+-		if (IsGLContextLost())
++		if (IsContextLost())
+ 		{
+-			WaitForGLContext();
++			WaitForContext();
+ 			continue;
+ 		}
+ 
+@@ -1661,6 +1670,18 @@ static bool CreateVulkanDevice(retro_vulkan_context* context, VkInstance instanc
+ 	unsigned num_required_device_extensions, const char** required_device_layers,
+ 	unsigned num_required_device_layers, const VkPhysicalDeviceFeatures* required_features)
+ {
++	// The GS lets go of the library when it closes, and the wraps go with it.
++	Error error;
++	if (!Vulkan::IsVulkanLibraryLoaded())
++	{
++		if (!Vulkan::LoadVulkanLibrary(&error))
++		{
++			log_cb(RETRO_LOG_ERROR, "No Vulkan library: %s\n", error.GetDescription().c_str());
++			return false;
++		}
++		VKLibretro::InstallWraps();
++	}
++
+ 	VKLibretro::Init.instance = instance;
+ 	VKLibretro::Init.gpu = gpu;
+ 	VKLibretro::Init.get_instance_proc_addr = get_instance_proc_addr;
+@@ -1738,6 +1759,36 @@ static void SetFramePacing(bool enabled)
+ 	UpdateFrameLimiter();
+ }
+ 
++// Both run on the frontend's video thread. A context is there: the GS can open.
++static void GiveContext()
++{
++	{
++		std::lock_guard<std::mutex> lock(s_cpu_queue_lock);
++		LibretroCore::s_context_ready.store(true, std::memory_order_release);
++		LibretroCore::s_context_taken = false;
++		LibretroCore::s_waits_for_context = false;
++	}
++	s_cpu_queue_cv.notify_all();
++	SetFramePacing(true);
++}
++
++// The frontend is about to destroy its context, while the game keeps going. Stop the handoff first so the GS thread
++// cannot park waiting for a retro_run that is not coming, then have the CPU thread close the GS. That is over when this
++// returns.
++static void TakeContext()
++{
++	SetFramePacing(false);
++	std::unique_lock<std::mutex> lock(s_cpu_queue_lock);
++	LibretroCore::s_context_ready.store(false, std::memory_order_release);
++	LibretroCore::s_context_taken = true;
++	LibretroCore::s_waits_for_context = false;
++	s_cpu_queue_cv.notify_all();
++	s_cpu_queue_cv.wait(lock, []() {
++		return LibretroCore::s_waits_for_context ||
++			!LibretroCore::s_vm_thread_running.load(std::memory_order_acquire);
++	});
++}
++
+ // The GL half of the same story, and it is not the same story at all, because
+ // a GL context belongs to one thread while a Vulkan device belongs to none.
+ // The frontend's context is current on the thread that calls retro_run; the GS
+@@ -1782,35 +1833,16 @@ static void OnGLContextReset(void)
+ 	}
+ 
+ 	s_gl_present_fbo = 0;
+-	{
+-		std::lock_guard<std::mutex> lock(s_cpu_queue_lock);
+-		LibretroCore::s_context_ready.store(true, std::memory_order_release);
+-	}
+-	s_cpu_queue_cv.notify_all();
+-	SetFramePacing(true);
++	GiveContext();
+ }
+ 
+ static void OnGLContextDestroy(void)
+ {
+-	// Runs on: the frontend's video thread, before the frontend destroys its
+-	// context, while the game keeps going. Stop the handoff first so the GS
+-	// thread cannot park waiting for a retro_run that is not coming, then have
+-	// the CPU thread close the GS.
+-	//
+-	// That has to be over before this returns: the GS thread's context shares
+-	// an EGL display with the frontend's, and the frontend ends by terminating
+-	// it - after which every handle the GS thread holds points into freed
+-	// driver state.
+-	SetFramePacing(false);
+-	{
+-		std::unique_lock<std::mutex> lock(s_cpu_queue_lock);
+-		LibretroCore::s_context_ready.store(false, std::memory_order_release);
+-		s_cpu_queue_cv.notify_all();
+-		s_cpu_queue_cv.wait(lock, []() {
+-			return LibretroCore::s_waits_for_gl_context ||
+-				!LibretroCore::s_vm_thread_running.load(std::memory_order_acquire);
+-		});
+-	}
++	// The GS has to be closed before this returns: the GS thread's context
++	// shares an EGL display with the frontend's, and the frontend ends by
++	// terminating it - after which every handle the GS thread holds points into
++	// freed driver state.
++	TakeContext();
+ 
+ 	// A picture nobody took has no texture any more, and its fence goes with
+ 	// the context.
+@@ -1836,15 +1868,35 @@ static void OnContextReset(void)
+ #ifdef ENABLE_VULKAN
+ 	VKLibretro::SetHWRenderInterface(iface);
+ #endif
+-	LibretroCore::s_context_ready.store(true, std::memory_order_release);
+-	SetFramePacing(true);
++	GiveContext();
+ }
+ 
++#ifdef ENABLE_VULKAN
++// The frontend replays the last set_image indefinitely (menu background, duped
++// frames). Retract it and wait for the GPU before the textures it points at go.
++static void RetractPicture()
++{
++	if (auto* vulkan = static_cast<retro_hw_render_interface_vulkan*>(VKLibretro::GetHWRenderInterface()))
++	{
++		vulkan->set_image(vulkan->handle, nullptr, 0, nullptr, vulkan->queue_index);
++		vulkan->wait_sync_index(vulkan->handle);
++	}
++}
++#endif
++
+ static void OnContextDestroy(void)
+ {
+-	SetFramePacing(false);
+-	LibretroCore::s_context_ready.store(false, std::memory_order_release);
+ #ifdef ENABLE_VULKAN
++	RetractPicture();
++#endif
++	// The GS needs the device until it is closed, and the interface for the
++	// lock of the queue: a submit that loses it halfway never gives the lock
++	// back, and the frontend waits for it for ever.
++	TakeContext();
++#ifdef ENABLE_VULKAN
++	VKLibretro::Frame frame;
++	VKLibretro::TakeFrame(&frame, std::chrono::milliseconds(0));
++	VKLibretro::Init = {};
+ 	VKLibretro::SetHWRenderInterface(nullptr);
+ #endif
+ }
+@@ -2340,7 +2392,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
+ 		hw_render.version_minor = 1;
+ 		hw_render.context_reset = OnContextReset;
+ 		hw_render.context_destroy = OnContextDestroy;
+-		hw_render.cache_context = true;
++		// As with GL above. A frontend that keeps the device still builds the
++		// rest anew, the interface with it, and says nothing.
++		hw_render.cache_context = false;
+ 		if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render))
+ 		{
+ 			log_cb(RETRO_LOG_INFO, "Frontend refused a Vulkan context.\n");
+@@ -2452,15 +2506,8 @@ RETRO_API bool retro_load_game_special(unsigned game_type, const struct retro_ga
+ 
+ RETRO_API void retro_unload_game(void)
+ {
+-	// The frontend replays the last set_image indefinitely (menu background,
+-	// duped frames) — retract it and wait for the GPU before the VM teardown
+-	// below destroys the textures it points at.
+ #ifdef ENABLE_VULKAN
+-	if (auto* vulkan = static_cast<retro_hw_render_interface_vulkan*>(VKLibretro::GetHWRenderInterface()))
+-	{
+-		vulkan->set_image(vulkan->handle, nullptr, 0, nullptr, vulkan->queue_index);
+-		vulkan->wait_sync_index(vulkan->handle);
+-	}
++	RetractPicture();
+ #endif
+ 	SetFramePacing(false);
+ 	s_shutdown_requested.store(true, std::memory_order_release);
+@@ -2724,7 +2771,7 @@ RETRO_API size_t retro_serialize_size(void)
+ 
+ RETRO_API bool retro_serialize(void* data, size_t size)
+ {
+-	if (!VMManager::HasValidVM() || LibretroCore::IsGLContextLost())
++	if (!VMManager::HasValidVM() || LibretroCore::IsContextLost())
+ 		return false;
+ 
+ 	// The state freeze needs the GS thread to respond.
+@@ -2761,7 +2808,7 @@ RETRO_API bool retro_serialize(void* data, size_t size)
+ 
+ RETRO_API bool retro_unserialize(const void* data, size_t size)
+ {
+-	if (!VMManager::HasValidVM() || LibretroCore::IsGLContextLost() || size < sizeof(u64))
++	if (!VMManager::HasValidVM() || LibretroCore::IsContextLost() || size < sizeof(u64))
+ 		return false;
+ 
+ 	u64 zip_size;
+diff --git a/pcsx2/GS/Renderers/Vulkan/VKLibretro.cpp b/pcsx2/GS/Renderers/Vulkan/VKLibretro.cpp
+index 27df10d..cb4a7a6 100644
+--- a/pcsx2/GS/Renderers/Vulkan/VKLibretro.cpp
++++ b/pcsx2/GS/Renderers/Vulkan/VKLibretro.cpp
+@@ -84,11 +84,12 @@ namespace VKLibretro
+ 	static VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit_libretro(
+ 		VkQueue queue, uint32_t submitCount, const VkSubmitInfo* pSubmits, VkFence fence)
+ 	{
+-		if (s_hw_render)
+-			s_hw_render->lock_queue(s_hw_render->handle);
++		const retro_hw_render_interface_vulkan* const frontend = s_hw_render;
++		if (frontend)
++			frontend->lock_queue(frontend->handle);
+ 		const VkResult res = s_vkQueueSubmit_org(queue, submitCount, pSubmits, fence);
+-		if (s_hw_render)
+-			s_hw_render->unlock_queue(s_hw_render->handle);
++		if (frontend)
++			frontend->unlock_queue(frontend->handle);
+ 		return res;
+ 	}
+ 
+diff --git a/pcsx2/VMManager.cpp b/pcsx2/VMManager.cpp
+index 050cf9e..582461f 100644
+--- a/pcsx2/VMManager.cpp
++++ b/pcsx2/VMManager.cpp
+@@ -3212,8 +3212,9 @@ void VMManager::Shutdown(bool save_resume_state)
+ 	FWclose();
+ 	FileMcd_EmuClose();
+ 
+-	// The fullscreen UI keeps the GS open, so close the selector before the reset.
+-	if (s_gs_open_on_initialize)
++	// The fullscreen UI keeps the GS open, so close the selector before the reset. With a libretro frontend's Vulkan the
++	// GS was open too, for the device, and can be closed by now.
++	if (s_gs_open_on_initialize && MTGS::IsOpen())
+ 	{
+ 		MTGS::RunOnGSThread(&SaveStateSelectorUI::DestroyTextures);
+ 		MTGS::WaitGS(false);

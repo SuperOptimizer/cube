@@ -1,0 +1,77 @@
+Subject: [PATCH] panvk/v9: rasterization order attachment access
+
+Shaders read the tile buffer in the order of the primitives here too, as the
+coherent framebuffer fetch of the GL driver does. What it takes besides are the
+flags of the draw: no forward pixel kill, as what is hidden may have been read,
+and depth and stencil tests that leave the values to the shader.
+
+It is what emulators use to blend in shaders. Without it they put a barrier
+before each draw, and a barrier ends the render pass here: the PlayStation 2
+emulator ARMSX2 kept the GPU busy up to nine times as long.
+---
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw_valhall.c |  8 ++++++--
+ src/panfrost/vulkan/panvk_vX_physical_device.c     | 10 +++++-----
+ 2 files changed, 11 insertions(+), 7 deletions(-)
+
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw_valhall.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw_valhall.c
+index 5c6283d..5c5f6e0 100755
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw_valhall.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw_valhall.c
+@@ -741,8 +741,12 @@ emit_draw(struct panvk_cmd_buffer *cmdbuf, const struct panvk_draw_info *draw,
+          const uint8_t rt_written = color_attachment_written_mask(fs, &dyns->cal);
+          const uint8_t rt_read =
+             color_attachment_read_mask(fs, &dyns->ial, rt_mask);
++         const VkImageAspectFlags roa = dyns->rasterization_order_access;
++         const bool roa_color = roa & VK_IMAGE_ASPECT_COLOR_BIT;
++         const bool roa_zs = roa & (VK_IMAGE_ASPECT_DEPTH_BIT |
++                                    VK_IMAGE_ASPECT_STENCIL_BIT);
+          const enum pan_earlyzs_zs_tilebuf_read zs_read =
+-            z_attachment_read(fs, &dyns->ial) ||
++            roa_zs || z_attachment_read(fs, &dyns->ial) ||
+                   s_attachment_read(fs, &dyns->ial)
+                ? PAN_EARLYZS_ZS_TILEBUF_READ_NO_OPT
+                : PAN_EARLYZS_ZS_TILEBUF_NOT_READ;
+@@ -759,7 +763,7 @@ emit_draw(struct panvk_cmd_buffer *cmdbuf, const struct panvk_draw_info *draw,
+          cfg.flags_0.allow_forward_pixel_to_kill =
+             fs->info.fs.can_fpk && !(rt_mask & ~rt_written) &&
+             !(rt_read & rt_written) && !alpha_to_coverage &&
+-            !gfx->cb.info.any_dest_read;
++            !gfx->cb.info.any_dest_read && !roa_color;
+          cfg.flags_0.allow_forward_pixel_to_be_killed = !fs->info.writes_global;
+ 
+          /* Use per-sample shading if required by API. Also use it when a
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index c7f0ef6..9f0ce4b 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -203,7 +203,7 @@ panvk_per_arch(get_physical_device_extensions)(
+       .EXT_primitive_topology_list_restart = true,
+       .EXT_provoking_vertex = true,
+       .EXT_queue_family_foreign = true,
+-      .EXT_rasterization_order_attachment_access = PAN_ARCH >= 10,
++      .EXT_rasterization_order_attachment_access = PAN_ARCH >= 9,
+       .EXT_rgba10x6_formats = PAN_ARCH >= 11,
+       .EXT_robustness2 = PAN_ARCH >= 10,
+       .EXT_sampler_filter_minmax = PAN_ARCH >= 10,
+@@ -249,7 +249,7 @@ panvk_per_arch(get_physical_device_extensions)(
+       .ARM_shader_core_builtins = true,
+       .ARM_shader_core_properties = true,
+       .ARM_scheduling_controls = true,
+-      .ARM_rasterization_order_attachment_access = PAN_ARCH >= 10,
++      .ARM_rasterization_order_attachment_access = PAN_ARCH >= 9,
+    };
+ }
+ 
+@@ -787,9 +787,9 @@ panvk_per_arch(get_physical_device_features)(
+ #endif
+ 
+       /* VK_EXT_rasterization_order_attachment_access */
+-      .rasterizationOrderColorAttachmentAccess = PAN_ARCH >= 10,
+-      .rasterizationOrderDepthAttachmentAccess = PAN_ARCH >= 10,
+-      .rasterizationOrderStencilAttachmentAccess = PAN_ARCH >= 10,
++      .rasterizationOrderColorAttachmentAccess = PAN_ARCH >= 9,
++      .rasterizationOrderDepthAttachmentAccess = PAN_ARCH >= 9,
++      .rasterizationOrderStencilAttachmentAccess = PAN_ARCH >= 9,
+ 
+       /* VK_ANDROID_external_format_resolve */
+       .externalFormatResolve = has_gralloc && PAN_ARCH >= 10,

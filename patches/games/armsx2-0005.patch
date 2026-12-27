@@ -1,0 +1,21 @@
+GS/VK: the Mali-G57 reads its tile buffer right with Mesa
+
+The rule is about Arm's driver. Mesa's has rasterization order attachment access
+for this GPU with our patch, and passes the conformance tests for it.
+
+diff --git a/pcsx2/GS/Renderers/Common/GSGPUDriverProfile.cpp b/pcsx2/GS/Renderers/Common/GSGPUDriverProfile.cpp
+index 46ddb84..a433189 100644
+--- a/pcsx2/GS/Renderers/Common/GSGPUDriverProfile.cpp
++++ b/pcsx2/GS/Renderers/Common/GSGPUDriverProfile.cpp
+@@ -649,9 +649,9 @@ static constexpr std::array<DriverRule, 39> s_driver_rules = {{
+ 		MobileGpuDriver::Unknown, MobileGpuArchitecture::Unknown, 0, 0, 0, {}, {}, 0, 0, false,
+ 		Bug(DriverBug::BrokenRoaaDestinationRead), 0, true, MEASURED_SOC_MT6897, nullptr,
+ 		Malisx2Exemption::WithRoaaColorAccess},
+-	// Mali-G57 across SoC vendors, so keyed on the model rather than the SoC.
++	// Mali-G57 across SoC vendors, so keyed on the model rather than the SoC. Not Mesa's driver, which reads it right.
+ 	{"vk-arm-g57-roaa-destination-read", MobileGpuApi::Vulkan, RuntimeGpuProfile::Mali,
+-		MobileGpuDriver::Unknown, MobileGpuArchitecture::Unknown, 57, 57, 0, {}, {}, 0, 0, false,
++		MobileGpuDriver::ArmProprietary, MobileGpuArchitecture::Unknown, 57, 57, 0, {}, {}, 0, 0, false,
+ 		Bug(DriverBug::BrokenRoaaDestinationRead), 0, false, nullptr, nullptr,
+ 		Malisx2Exemption::WithRoaaColorAccess},
+ 	// BrokenPushDescriptorsAfterRunDraw: after a run-program draw, later draws that push their textures sample the wrong

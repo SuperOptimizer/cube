@@ -68,7 +68,7 @@ and stops the device too.
 there if `scripts/mesa.sh` has run before `slotb/ramroot.sh`.
 
 The first three of `patches/mesa` make OpenGL faster, most of all for programs with many draws, or several pictures into
-each other; the other two are for Vulkan (below):
+each other; the other three are for Vulkan (below):
 
 1. Two heaps for the tiler, taken in turn. With one, the vertices of a picture waited until the
    picture before was drawn to the end.
@@ -104,6 +104,11 @@ earlier sample, of 90,474 other tests, had one failure. This is a sample, not a 
 - 504 tests are not counted, by an exception that Arm got for the hardware: textures repeated in mirror image, read with an
   offset larger than the texture.
 - No geometry or tessellation shaders, as with every Mali in Mesa.
+
+`patches/mesa/mesa-0006.patch` came later, for the PlayStation 2: shaders that read the picture they draw into, in the
+order of the drawing (`VK_EXT_rasterization_order_attachment_access`). Mesa has that for the later generations only. The
+107 tests for it that the chip can run pass, and so do 730 others around it. Every 100th of all tests, again with this
+patch: 6,972 passed, 20,168 not supported, none failed, 2 did not end in time (the constants).
 
 | | OpenGL ES | Vulkan |
 |---|---|---|
@@ -142,7 +147,7 @@ only Home held for a second gives the pad back to the desktop. The panel sits a 
 `scripts/retroarch.sh` builds RetroArch as released, with only what the Cube uses (Wayland,
 OpenGL ES 3, Vulkan, ALSA, the pad), `scripts/cores.sh` the emulators for the Nintendo 64, the PlayStation 2, and the GameCube and Wii, and
 `slotb/games/build.sh` adds 17 of Alpine's emulators:
-`$CUBE_WORK/games/games.tar.xz`, 26 MB. That does not fit into the slot B image beside the
+`$CUBE_WORK/games/games.tar.xz`, 28 MB. That does not fit into the slot B image beside the
 desktop, so it goes over the USB network for now, before the desktop is started:
 
 ```sh
@@ -207,9 +212,17 @@ half a core, under 45 degrees, fan off.
 #### PlayStation 2
 
 [ARMSX2](https://github.com/ARMSX2/ARMSX2), which is PCSX2 with translators for ARM64
-(PCSX2 itself has them for x86 only), as a RetroArch core. It draws with OpenGL ES 3.1;
-with Vulkan it is not tried. `patches/games/armsx2-0001.patch` is what
-Alpine's C library needed; with `armsx2-0002.patch` it also starts without a game.
+(PCSX2 itself has them for x86 only), as a RetroArch core. It draws with Vulkan, or with
+OpenGL ES 3.1 or on the processors (core option "GS Renderer"). `patches/games/armsx2-*.patch`:
+
+1. What Alpine's C library needed.
+2. It also starts without a game.
+3. With Vulkan, two of three attempts to quit hung, and building the picture anew (full screen on
+   and off) ended the program: it went on drawing after RetroArch had taken the device away.
+4. Many small changes of the picture go to the graphics chip as one. That was one pass of the chip
+   each, for each letter of a text.
+5. It may read the picture in the chip's own memory, which it avoids with Arm's driver.
+6. No warning in the picture at each start about a choice that it does not have.
 
 It wants a BIOS. **Put the one of your own console into `/home/cube/games/system/pcsx2/bios`.**
 For as long as there is none, `games` gives it
@@ -231,8 +244,21 @@ which gives the same picture); and a program of ours, started from a disc image,
 and loading. **No commercial game has been tried**, and they ask far more of the processors
 than these do; expect the heavier ones to be too slow.
 
-- Many small pictures a frame are slow with OpenGL: our program draws its text that way, 34
-  frames a second, and 60 with "GS Renderer" on Software.
+Without the speed limit, frames a second (60 is full speed), with version 1.60 of the console's BIOS:
+
+| | OpenGL ES | Vulkan |
+|---|---|---|
+| [Dungeon Game](https://github.com/glampert/ps2-homebrew), a small free 3D game | 175 | 172 |
+| the same at twice the resolution | 135 | 150 |
+| at three times | 70 | 86 |
+| at four times | 43 | 51 |
+| 360 letters a frame, each a picture of its own | 116 (45 before) | 109 |
+
+At the console's own resolution one processor core is the limit, the one that is the console's main processor, and the
+graphics chip has less to do with Vulkan. The pictures are the same but for rounding. One difference: in the console's
+browser the light on the chosen memory card is now and then drawn twice for one frame with OpenGL (3 of 1,400 pictures),
+and never with Vulkan (2,600).
+
 - A game on DVD has up to 4.7 GB, and everything in `/home/cube` is in memory, with 3.5 GB
   free. Packed as `.chd` many fit. A microSD card is the real answer.
 

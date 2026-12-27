@@ -21,16 +21,18 @@ n64() { # Mupen64Plus-Next: GLideN64 on OpenGL ES 3, or an exact renderer: angry
         CC="$CC" CXX="$CXX" STRINGS=llvm-strings CPUFLAGS="$cpu" GL_LIB="-L$M/inst/usr/lib -lGLESv2" EGL_LIB="-lEGL"
     llvm-strip -o "$G/cores/mupen64plus_next_libretro.so" mupen64plus_next_libretro.so
 }
-ps2() { # ARMSX2: PCSX2 with translators for ARM64, on OpenGL ES 3.1. And a free BIOS, to be of use without a console's.
+ps2() { # ARMSX2: PCSX2 with translators for ARM64, on Vulkan or OpenGL ES 3.1. And a free BIOS, to be of use without a console's.
     get ps2 af32b49a9bf2712fdc6c440a1a4bb9fa800b34fd https://github.com/ARMSX2/ARMSX2.git; cd "$d"; git reset -q --hard
     local p; for p in "$here"/../patches/games/armsx2-*.patch; do tr -d '\r' < "$p" | git apply; done
     # libraries of its own to build with, so that the other builds find what they found before
     local T="$CUBE_WORK/ramroot" Y="$G/ps2root" W="$G/ps2wrap"; mkdir -p "$W"
-    if [ ! -e "$Y/usr/include/SDL3" ]; then
+    local k="musl-dev gcc g++ linux-headers zlib-dev libpng-dev libjpeg-turbo-dev zstd-dev lz4-dev libwebp-dev sdl3-dev freetype-dev harfbuzz-dev
+        curl-dev libpcap-dev fontconfig-dev dbus-dev eudev-dev alsa-lib-dev shaderc-dev"
+    if [ "$(cat "$Y/.packages" 2>/dev/null)" != "$k" ]; then # (written when all of them are there)
         mkdir -p "$Y/etc/apk/keys"; cp "$T"/root/etc/apk/keys/* "$Y/etc/apk/keys/"; cp "$T/root/etc/apk/repositories" "$Y/etc/apk/"
         run ps2apk "$T/tool/sbin/apk.static" --arch aarch64 --root "$Y" --initdb --usermode --no-scripts --no-cache --keys-dir "$Y/etc/apk/keys" \
-            --repositories-file "$Y/etc/apk/repositories" add musl-dev gcc g++ linux-headers zlib-dev libpng-dev libjpeg-turbo-dev zstd-dev lz4-dev libwebp-dev \
-            sdl3-dev freetype-dev harfbuzz-dev curl-dev libpcap-dev fontconfig-dev dbus-dev eudev-dev alsa-lib-dev
+            --repositories-file "$Y/etc/apk/repositories" add $k
+        echo "$k" > "$Y/.packages"
     fi
     for p in clang clang++; do sed "s#--sysroot=[^ ]*#--sysroot=$Y#" "$M/wrap/$p" > "$W/$p"; chmod +x "$W/$p"; done
     printf '#!/bin/sh\nexport PKG_CONFIG_LIBDIR="%s/usr/lib/pkgconfig:%s/usr/share/pkgconfig" PKG_CONFIG_SYSROOT_DIR="%s" PKG_CONFIG_PATH=\nexec /usr/bin/pkg-config "$@"\n' "$Y" "$Y" "$Y" > "$W/pkg-config"; chmod +x "$W/pkg-config"
@@ -46,13 +48,13 @@ ps2() { # ARMSX2: PCSX2 with translators for ARM64, on OpenGL ES 3.1. And a free
     lib plutosvg 0.0.7 78561b571ac224030cdc450ca2986b4de915c2ba7616004a6d71a379bffd15f3 -DPLUTOSVG_ENABLE_FREETYPE=ON -DPLUTOSVG_BUILD_EXAMPLES=OFF
     # (it fetches PCSX2's collection of game patches, always the newest)
     cd "$G/src/ps2"; rm -rf build
-    run ps2 cmake -B build $c -DENABLE_LIBRETRO=ON -DUSE_VULKAN=OFF -DUSE_GLES=ON -DENABLE_QT_UI=OFF -DENABLE_TESTS=OFF -DENABLE_RECOMPILER_TEST_HOOKS=OFF \
+    run ps2 cmake -B build $c -DENABLE_LIBRETRO=ON -DUSE_VULKAN=ON -DUSE_GLES=ON -DENABLE_QT_UI=OFF -DENABLE_TESTS=OFF -DENABLE_RECOMPILER_TEST_HOOKS=OFF \
         -DENABLE_SETCAP=OFF -DUSE_BACKTRACE=OFF -DX11_API=OFF -DWAYLAND_API=OFF -DDISABLE_ADVANCE_SIMD=TRUE -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON
     run ps2 ninja -C build pcsx2-libretro
     llvm-strip -o "$G/cores/armsx2_libretro.so" build/bin/armsx2_libretro.so
-    grep -vE '^(notes|description|firmware1_|# )' armsx2_libretro.info | sed 's/^required_hw_api.*/required_hw_api = "OpenGL ES >= 3.1"/; s/^firmware_count.*/firmware_count = 1/' > "$G/cores/armsx2_libretro.info"
-    # what the desktop does not have
-    mkdir -p "$G/cores/lib"; for p in libSDL3.so.0 liblz4.so.1 libpcap.so.1; do cp -L "$Y/usr/lib/$p" "$G/cores/lib/"; done
+    grep -vE '^(notes|description|firmware1_|# )' armsx2_libretro.info | sed 's/^required_hw_api.*/required_hw_api = "Vulkan >= 1.1 | OpenGL ES >= 3.1"/; s/^firmware_count.*/firmware_count = 1/' > "$G/cores/armsx2_libretro.info"
+    # what the desktop does not have; from shaderc on what turns its shaders into Vulkan's
+    mkdir -p "$G/cores/lib"; for p in libSDL3.so.0 liblz4.so.1 libpcap.so.1 libshaderc_shared.so.1 libglslang.so.16 libSPIRV-Tools.so libSPIRV-Tools-opt.so; do cp -L "$Y/usr/lib/$p" "$G/cores/lib/"; done
     get ps2bios 828f71ecfa7943d630469b25d914393ccb4a63a0 https://github.com/TamaribaEmu/OpenPS2BIOS.git; cd "$d"; git reset -q --hard; git clean -fdxq
     run ps2bios make CC="$(command -v clang-23 || echo clang) -Wno-unknown-warning-option -Wno-error=unsequenced-volatile"
     mkdir -p "$G/cores/bios"; cp build/OpenPS2BIOS.bin LICENSE "$G/cores/bios/"
