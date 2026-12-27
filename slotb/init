@@ -115,29 +115,22 @@ enter() { # what is in /mnt/root
 }
 while :; do
     systems > /tmp/systems
-    set --; wait=; android="Android"
+    set --; wait=
     while read -r n name; do
-        [ "$n" = "$internal" ] && wait="-t 10" android="Android (it would erase Linux)" n=internal
+        [ "$n" = "$internal" ] && wait="-t 10" n=internal
         set -- "$@" "${name:-Linux} ($n)"
     done < /tmp/systems
     many=$#
-    [ -n "$wait" ] || set -- "$@" "$android" # with a Linux in its place it goes to the end, and nothing that waits starts it
     [ ! -f /boot/ramroot.cpio.xz ] || set -- "$@" "Linux in memory"
     [ ! -f /boot/desktop.tar.xz ] || set -- "$@" "Linux desktop in memory"
     [ ! -f /boot/micros ] || set -- "$@" "micros (test)"
     set -- "$@" "Look again for a card" "Restart" "Power off"
-    [ -z "$wait" ] || set -- "$@" "$android"
     message
     c=$(cube-menu $wait "RG Cube" "$@" 2>/dev/kmsg) || { log "no menu"; sleep 60; continue; }
     log "chosen: $c"
     [ "$c" -lt "$many" ] && linux "$(sed -n "$((c + 1))s/ .*//p" /tmp/systems)"
     shift "$c"
     case $1 in
-    "Android (it"*)
-        # its recovery finds no data that it knows and offers to erase; from there it takes a computer to get back here
-        [ "$(cube-menu "Android has no data any more" "Back" "Start it; it offers to erase Linux" 2>/dev/kmsg)" = 1 ] || continue
-        message "Starting Android"; cube-slot a > /dev/kmsg 2>&1 && sync && reboot -f;;
-    Android) message "Starting Android"; cube-slot a > /dev/kmsg 2>&1 && sync && reboot -f;;
     "Linux in"*) message "Starting Linux"; memory;;
     "Linux desktop"*) message "Starting the desktop"; memory desktop;;
     micros*) message "Starting micros"; sleep 1; cube-kexec /boot/micros - "lcd_size=720x720 scale=2 init=/bin/stay restart" > /dev/kmsg 2>&1;;

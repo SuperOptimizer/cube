@@ -22,8 +22,8 @@ bootloader cannot do, and gives up.
 `cube-slot b` (on the device) makes slot B first with seven tries, and `init`
 does this at every start. It is never marked successful, so an image that stops
 getting that far uses its tries up and the bootloader goes back to Android.
-`cube-slot a`, or "Android" in the menu, makes slot A first again. Android does
-not switch back by itself; use fastboot with a `misc` image for that.
+The menu has no entry for Android. `cube-slot a`, in the shell that the menu has on the
+USB serial port, makes slot A first again. Android does not switch back by itself; use fastboot with a `misc` image for that.
 
 ## Hangs, and their logs
 
@@ -54,8 +54,8 @@ The rest of the storage is left as it is, for good reasons:
   `misc`, `boot_b` and `userdata` read-only at each start, so that a slip does not reach them.
 - `super`, Android's system: the Wi-Fi chip's firmware is read from it (once; an installed system keeps a copy).
 - Slot A is what the bootloader falls back to if `boot_b` stops working. Android finds no data that it knows there, and is
-  expected to offer to erase it, **which would be the end of the installed Linux**. Not tried. The menu asks before it starts
-  Android, and from there it takes fastboot to get back.
+  expected to offer to erase it, **which would be the end of the installed Linux**. Not tried. That is why the menu
+  has no entry for Android; from there it takes fastboot to get back.
 
 Back up everything but `userdata` before, and compare the checksums. A backup made with the unlock tool holds `nr_fixnv1`
 in another form, 512 bytes further on; the ones read by Linux are the partitions as they are.

@@ -5,7 +5,7 @@ Work-in-progress port of mainline Linux 6.18 to the Anbernic RG Cube
 
 **Status: runs on a retail RG Cube (first boot 2026-12-25), from
 slot B, with Android's system left in slot A.** The display, sticks, triggers, touch,
-sound, battery gauge and a USB shell work. The boot menu switches back to Android and starts
+sound, battery gauge and a USB shell work. The boot menu starts
 another kernel with kexec ([micros](https://github.com/SuperOptimizer/micros) has
 run that way), and it starts a small Alpine Linux that runs from memory, with a
 shell and a network over USB; Wi-Fi and Bluetooth
