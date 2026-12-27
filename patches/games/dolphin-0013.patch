@@ -1,0 +1,110 @@
+Subject: [PATCH] libretro: choose between Vulkan and OpenGL, and show pictures
+ with Vulkan
+
+The core took the graphics API of the frontend's video driver. Offer both in
+the option "Graphics Backend", with Vulkan as the default: the frontend can
+change its driver for a game. Without Vulkan it is OpenGL, as before.
+
+A frame that is the same as the last one was not presented with Vulkan. The
+frontend may have set up its window again since then, and has nothing to show:
+a program that draws only once stayed black. Do what OpenGL does.
+---
+ Source/Core/DolphinLibretro/Boot.cpp           |  5 +++--
+ Source/Core/DolphinLibretro/Common/Options.cpp | 14 ++++++++++++--
+ Source/Core/DolphinLibretro/Video.cpp          | 10 ++++++++--
+ Source/Core/VideoCommon/Present.cpp            |  6 ++++--
+ 4 files changed, 27 insertions(+), 8 deletions(-)
+
+diff --git a/Source/Core/DolphinLibretro/Boot.cpp b/Source/Core/DolphinLibretro/Boot.cpp
+index 95215df..1f5deb4 100644
+--- a/Source/Core/DolphinLibretro/Boot.cpp
++++ b/Source/Core/DolphinLibretro/Boot.cpp
+@@ -729,9 +729,10 @@ bool retro_load_game(const struct retro_game_info* game)
+   Libretro::FrameTiming::Init();
+   Libretro::Audio::Init();
+   Libretro::Video::Init();
+-  // The hardware renderer was asked for and no hardware context was granted (e.g. no GLES 3): fail the load so the
++  // A hardware renderer was asked for and no hardware context was granted (e.g. no GLES 3): fail the load so the
+   // frontend reports it, rather than run on the null backend behind a black screen.
+-  if (Libretro::Options::GetCached<std::string>(Libretro::Options::gfx_settings::RENDERER) == "Hardware" &&
++  const std::string renderer = Libretro::Options::GetCached<std::string>(Libretro::Options::gfx_settings::RENDERER);
++  if (renderer != "Software" && renderer != "Null" &&
+       Libretro::Video::hw_render.context_type == RETRO_HW_CONTEXT_NONE)
+   {
+     ERROR_LOG_FMT(VIDEO, "No hardware render context was granted; refusing to load");
+diff --git a/Source/Core/DolphinLibretro/Common/Options.cpp b/Source/Core/DolphinLibretro/Common/Options.cpp
+index cf42237..0a22f11 100644
+--- a/Source/Core/DolphinLibretro/Common/Options.cpp
++++ b/Source/Core/DolphinLibretro/Common/Options.cpp
+@@ -882,18 +882,28 @@ static struct retro_core_option_v2_definition option_defs[] = {
+     Libretro::Options::gfx_settings::RENDERER,
+     "Graphics > Settings > Graphics Backend",
+     "Graphics Backend",
+-    "Select rendering backend.",
++    "Select rendering backend. If the frontend uses another one, it changes to this for the game.",
+     nullptr,
+     CATEGORY_GFX_SETTINGS,
+     {
+-      { "Hardware", "Hardware" },
++  #ifdef HAS_VULKAN
++      { "Vulkan",   "Vulkan" },
++  #endif
++  #ifdef HAS_OPENGL
++      { "OpenGL",   "OpenGL" },
++  #endif
++      { "Hardware", "That of the frontend" },
+   #if defined(_DEBUG) || defined(DEBUGFAST)
+       { "Software", "Software Renderer" },
+       { "Null",     "Null Renderer" },
+   #endif
+       { nullptr, nullptr }
+     },
++  #ifdef HAS_VULKAN
++    "Vulkan"
++  #else
+     "Hardware"
++  #endif
+   },
+   {
+     Libretro::Options::gfx_settings::WIDESCREEN_HACK,
+diff --git a/Source/Core/DolphinLibretro/Video.cpp b/Source/Core/DolphinLibretro/Video.cpp
+index d26b243..05d9270 100644
+--- a/Source/Core/DolphinLibretro/Video.cpp
++++ b/Source/Core/DolphinLibretro/Video.cpp
+@@ -107,10 +107,16 @@ void Init()
+   std::string renderer = Libretro::Options::GetCached<std::string>(
+     Libretro::Options::gfx_settings::RENDERER);
+ 
+-  if (renderer == "Hardware")
++#ifdef HAS_VULKAN
++  if (renderer == "Vulkan" && SetHWRender(RETRO_HW_CONTEXT_VULKAN))
++    return;
++#endif
++
++  if (renderer == "Hardware" || renderer == "OpenGL" || renderer == "Vulkan")
+   {
+     retro_hw_context_type preferred = RETRO_HW_CONTEXT_NONE;
+-    if (environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred))
++    if (renderer == "Hardware" &&
++        environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred))
+     {
+       switch (preferred)
+       {
+diff --git a/Source/Core/VideoCommon/Present.cpp b/Source/Core/VideoCommon/Present.cpp
+index 9989001..daf5e2e 100644
+--- a/Source/Core/VideoCommon/Present.cpp
++++ b/Source/Core/VideoCommon/Present.cpp
+@@ -222,9 +222,11 @@ void Presenter::ViSwap(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_height,
+ #ifdef __LIBRETRO__
+   g_is_duplicate_frame = is_duplicate;
+ 
+-  // allow presentation logic to proceed to always generate a frame with OGL
++  // allow presentation logic to proceed to always generate a frame with OGL and Vulkan: without
++  // one the frontend keeps what it had, which is nothing after it has set up its window again
+   static bool ignore_duplicate_flag = [] {
+-    bool flag = Config::Get(Config::MAIN_GFX_BACKEND) == "OGL";
++    const std::string backend = Config::Get(Config::MAIN_GFX_BACKEND);
++    bool flag = backend == "OGL" || backend == "Vulkan";
+ #ifdef _WIN32
+     // always generate a frame with D3D on XBOX otherwise a blank screen
+     if (Common::is_uwp() && Config::Get(Config::MAIN_GFX_BACKEND) == "D3D")

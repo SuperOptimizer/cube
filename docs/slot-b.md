@@ -67,6 +67,55 @@ and stops the device too.
 `glcube` shows a turning cube by OpenGL ES; the left stick turns it, Start ends it. It is
 there if `scripts/mesa.sh` has run before `slotb/ramroot.sh`.
 
+The first three of `patches/mesa` make OpenGL faster, most of all for programs with many draws, or several pictures into
+each other; the other two are for Vulkan (below):
+
+1. Two heaps for the tiler, taken in turn. With one, the vertices of a picture waited until the
+   picture before was drawn to the end.
+2. Within a picture, a draw may start before the one before it is completely done; the order
+   stays. A small draw takes 0.9 us instead of 2.4.
+3. Memory for the lists of draws stays mapped for the processor when it is used again.
+
+`patches/kernel/0109` belongs to it: the kernel warned at the number of jobs that this leads to.
+
+A known fault, older than these: the first drawing after the `panfrost` module is loaded gets
+stuck, and the kernel throws it away after half a second ("gpu sched timeout"). One picture is
+missing, everything after it is right.
+
+### Vulkan
+
+Mesa's Vulkan driver for Mali, PanVK, has the generations before this chip and those after it, but not this one: the
+Mali-G57 (Valhall, "v9", like the G68, G77 and G78) has the new descriptors and shaders, and the old way of handing in
+work. `patches/mesa/mesa-0005.patch` puts the two together, and `mesa-0004` repairs images with several samples, which no
+program had used on v9 before. `scripts/mesa.sh` builds it, and `slotb/games` brings it, as the image for slot B has no
+room left. What a driver for this generation has to know is in the patches' texts.
+
+It says Vulkan 1.4, but nobody has certified it, so Mesa wants to be asked for it: `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`
+is set in the desktop and by `games`.
+
+Tried with Khronos' conformance tests (vulkan-cts 1.4.7.2), every 30th of the 2.7 million there are, on the Cube: 23,948
+passed, 66,520 ask for something the chip or the driver does not have, none failed, and 6 did not end in time (below). An
+earlier sample, of 90,474 other tests, had one failure. This is a sample, not a conformance run. Known:
+
+- That failure is Mesa's own decision for chips like this: a queue asked for with a priority other than the usual one is
+  refused.
+- Shaders with tens of thousands of constants take minutes to compile, by a step that is the same for all of Mesa's
+  drivers.
+- 504 tests are not counted, by an exception that Arm got for the hardware: textures repeated in mirror image, read with an
+  offset larger than the texture.
+- No geometry or tessellation shaders, as with every Mali in Mesa.
+
+| | OpenGL ES | Vulkan |
+|---|---|---|
+| 2048 in RetroArch, no speed limit | 1,382 frames a second | 1,605 |
+| Rogue Leader, the saved flight, no speed limit | 97 | 103 to 105 |
+| the same at twice the resolution | 52 | 51 |
+| the same at three times | 32 | 33 |
+| memory, with the shaders of several scenes | 1,252 MB | 675 MB |
+
+The processors are the limit at the console's own resolution, the graphics chip above it. What counts more than the speed:
+with Vulkan the pictures of Rogue Leader are complete (see there).
+
 ### The desktop
 
 `slotb/desktop/build.sh`, after `scripts/mesa.sh` and `slotb/ramroot.sh`, makes
@@ -91,9 +140,9 @@ only Home held for a second gives the pad back to the desktop. The panel sits a 
 ### Games
 
 `scripts/retroarch.sh` builds RetroArch as released, with only what the Cube uses (Wayland,
-OpenGL ES 3, ALSA, the pad), `scripts/cores.sh` the emulators for the Nintendo 64, the PlayStation 2, and the GameCube and Wii, and
+OpenGL ES 3, Vulkan, ALSA, the pad), `scripts/cores.sh` the emulators for the Nintendo 64, the PlayStation 2, and the GameCube and Wii, and
 `slotb/games/build.sh` adds 17 of Alpine's emulators:
-`$CUBE_WORK/games/games.tar.xz`, 23 MB. That does not fit into the slot B image beside the
+`$CUBE_WORK/games/games.tar.xz`, 26 MB. That does not fit into the slot B image beside the
 desktop, so it goes over the USB network for now, before the desktop is started:
 
 ```sh
@@ -147,6 +196,9 @@ half a core, under 45 degrees, fan off.
   the game goes on.
 - FissionFailure64 paints part of its picture into memory, and GLideN64 does not show that
   part. With "RDP Plugin" on Angrylion it is right, at about 43 frames a second.
+- ParaLLEl-RDP ("RDP Plugin", with "RSP Plugin" on ParaLLEl) also draws exactly, on the graphics chip by Vulkan. Ocarina's
+  title runs at 60 frames a second, Rogue Squadron's opening at 34; Angrylion has 62 and 51 there, for two to three times
+  the processors' work.
 - Angrylion draws exactly, on the processors: 36 to 60 frames a second here. One program
   (eggmagic64) stays black with it, without the patches as well.
 - The N64brew Game Jam 2024 ROM stops at its start: it looks for flash cartridges with
@@ -155,8 +207,8 @@ half a core, under 45 degrees, fan off.
 #### PlayStation 2
 
 [ARMSX2](https://github.com/ARMSX2/ARMSX2), which is PCSX2 with translators for ARM64
-(PCSX2 itself has them for x86 only), as a RetroArch core. It draws with OpenGL ES 3.1:
-Mesa has no Vulkan for this generation of Mali. `patches/games/armsx2-0001.patch` is what
+(PCSX2 itself has them for x86 only), as a RetroArch core. It draws with OpenGL ES 3.1;
+with Vulkan it is not tried. `patches/games/armsx2-0001.patch` is what
 Alpine's C library needed; with `armsx2-0002.patch` it also starts without a game.
 
 It wants a BIOS. **Put the one of your own console into `/home/cube/games/system/pcsx2/bios`.**
@@ -187,9 +239,9 @@ than these do; expect the heavier ones to be too slow.
 #### GameCube and Wii
 
 [Dolphin](https://github.com/libretro/dolphin), release 2612, as a RetroArch core: its
-translator for ARM64, and OpenGL ES 3.1. It needs no BIOS. Games go into
+translator for ARM64, and Vulkan or OpenGL ES 3.1. It needs no BIOS. Games go into
 `/home/cube/games` as `.rvz` (the smallest), `.iso`, `.gcz`, `.wbfs` and so on.
-`patches/games/dolphin-000*.patch`:
+`patches/games/dolphin-*.patch`:
 
 1. Its threads need more stack than Alpine's C library gives them.
 2. Depth as the console has it (`EXT_clip_control`), which was only looked for by its
@@ -207,11 +259,30 @@ translator for ARM64, and OpenGL ES 3.1. It needs no BIOS. Games go into
    with the address in a register, each write went through the memory management, 17 % of the
    processor thread's time. Now the translated code looks for that address, and appends.
 9. Two flags that both threads stored over and over are stored only when they change.
+10. The emulated processor computed a frame, stopped, and waited until the other thread had
+    drawn it; so the two took turns. Now it goes on with the next frame meanwhile. A button
+    can reach the game up to a frame later for it; the core option "Emulate Ahead (Dual Core)"
+    switches it off.
+11. With both at work at once, it can be the drawing thread that needs the fast core. Once a
+    second the one with more to do gets it.
+12. A program that ends by itself ran on for a while, into whatever came after it.
+13. The core option "Graphics Backend" offers Vulkan and OpenGL; before, it was whatever
+    RetroArch's own menu used. Vulkan is the default.
 
-With 5, 6 and the instructions that these cores have (`-mcpu`), the title screen of Neverball
-went from 54 to 77 frames a second without the speed limit, and with 8 and 9 to 88. That is
-also what to expect: this is a small game. **No commercial game has been tried**; light ones may run at full speed,
-heavy ones will not.
+Without the speed limit, the title screen of Neverball went from 54 to 77 frames a second with
+5, 6 and the instructions that these cores have (`-mcpu`), to 88 with 8 and 9, and to about 110
+with 10, 11 and `patches/mesa`.
+
+One commercial game has been tried, a demanding one, from its own disc: **Rogue Leader**. In the
+first mission's flight over the Death Star it is at 103 to 105 frames a second without the speed
+limit, and at 94 to 97 with OpenGL. It was 54 to 57 before 10, 11 and `patches/mesa`, too close to
+the 60 it needs; 62 with "Emulate Ahead" off. From its start through the menus and the opening scenes to that flight
+it keeps to 60 but for about three seconds at a change of scene, when it drops to 30 to 50.
+
+With OpenGL the small wire models at the bottom of the screen, the ship and the torpedo, are missing. The game softens its
+lines with a texture across their width; Dolphin widens lines in a geometry shader, or in a vertex shader that reads
+buffers, and Mesa's OpenGL ES has neither here. With Vulkan they are there. A state loaded with OpenGL can also have
+the wrong shadows for a while.
 
 Tried with a pretended pad and the default settings:
 

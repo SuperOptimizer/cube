@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # retroarch.sh : RetroArch for the desktop of slotb/desktop, as released and unchanged, with nothing in it but what the Cube uses:
-# Wayland, OpenGL ES, ALSA, the pad. (Alpine's own wants Qt, FFmpeg and the whole of Mesa.) The emulators are Alpine's packages.
+# Wayland, OpenGL ES, Vulkan, ALSA, the pad. (Alpine's own wants Qt, FFmpeg and the whole of Mesa.) The emulators are Alpine's packages.
 # After scripts/mesa.sh. Makes $CUBE_WORK/games/inst.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/env.sh"
@@ -25,7 +25,7 @@ export PATH="$M/host/bin:$PATH" CC="$M/wrap/clang" CXX="$M/wrap/clang++" AR=llvm
 cd "RetroArch-$v"
 run configure ./configure --host=aarch64-alpine-linux-musl --prefix=/usr --sysconfdir=/etc \
     --enable-wayland --enable-egl --enable-opengles --enable-opengles3 --enable-alsa --enable-udev --enable-freetype --enable-dynamic \
-    --disable-opengl --disable-opengl1 --disable-vulkan --disable-kms --disable-x11 --disable-qt --disable-sdl --disable-sdl2 --disable-ffmpeg \
+    --disable-opengl --disable-opengl1 --enable-vulkan --disable-kms --disable-x11 --disable-qt --disable-sdl --disable-sdl2 --disable-ffmpeg \
     --disable-pulse --disable-pipewire --disable-jack --disable-oss --disable-vg --disable-videocore --disable-discord --disable-cheevos \
     --disable-libusb --disable-v4l2 --disable-ssl --disable-builtinmbedtls --disable-systemd --disable-caca --disable-sixel --disable-cdrom
 grep -E 'HAVE_(WAYLAND|EGL|OPENGLES3?|ALSA|UDEV|FREETYPE|XKBCOMMON|OZONE|RGUI|MATERIALUI|XMB|NETWORKING|KMS|VULKAN|QT|FFMPEG|PULSE)[ =]' config.mk | tr '\n' ' '; echo

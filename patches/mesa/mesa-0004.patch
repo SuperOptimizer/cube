@@ -1,0 +1,197 @@
+Subject: [PATCH] pan/v9: storage images with samples
+
+LD_TEX and LEA_TEX on v9 do not take a sample index: whatever is given, they
+address sample 0. This went unnoticed, as neither GL nor Vulkan exposed
+multisampled storage images there, but Vulkan's own copies need them.
+
+Describe such an image as an array for storage, which has an element for each
+sample of each layer, and let the shaders compute the index. An array needs
+the number of samples for that. The descriptor has no place for it, as a
+sample count above one confuses the hardware, but nothing looks at the depth of
+a 2D texture, so put it there.
+---
+ src/panfrost/compiler/pan_nir_lower_image.c | 52 +++++++++++++++++++--
+ src/panfrost/lib/pan_texture.c              | 49 ++++++++++++++++++-
+ 2 files changed, 96 insertions(+), 5 deletions(-)
+
+diff --git a/src/panfrost/compiler/pan_nir_lower_image.c b/src/panfrost/compiler/pan_nir_lower_image.c
+index 33a0f1f..bc5d21b 100644
+--- a/src/panfrost/compiler/pan_nir_lower_image.c
++++ b/src/panfrost/compiler/pan_nir_lower_image.c
+@@ -5,6 +5,14 @@
+ 
+ #include "pan_nir.h"
+ 
++static nir_def *
++load_v9_image_samples(nir_builder *b, nir_def *handle)
++{
++   nir_def *depth = pan_nir_load_va_desc(b, 1, 16, handle, 7 * 4);
++
++   return nir_iadd_imm(b, nir_u2u32(b, depth), 1);
++}
++
+ static bool
+ lower_image_size(nir_builder *b, nir_intrinsic_instr *intr, unsigned arch)
+ {
+@@ -20,6 +28,14 @@ lower_image_size(nir_builder *b, nir_intrinsic_instr *intr, unsigned arch)
+          res = pan_nir_load_va_buf_size_el(b, handle);
+       else
+          res = pan_nir_load_va_tex_size(b, handle, dim, is_array);
++
++      /* Each sample is an array element, see lower_ms_image_to_array() */
++      if (arch == 9 && dim == GLSL_SAMPLER_DIM_MS && is_array) {
++         nir_def *log2_samples =
++            nir_ufind_msb(b, load_v9_image_samples(b, handle));
++         res = nir_vector_insert_imm(
++            b, res, nir_ushr(b, nir_channel(b, res, 2), log2_samples), 2);
++      }
+    } else {
+       /* Not handled yet */
+       return false;
+@@ -39,7 +55,8 @@ lower_image_samples(nir_builder *b, nir_intrinsic_instr *intr, unsigned arch)
+ 
+    nir_def *res;
+    if (arch >= 9) {
+-      res = pan_nir_load_va_tex_samples(b, handle);
++      res = arch == 9 ? load_v9_image_samples(b, handle)
++                      : pan_nir_load_va_tex_samples(b, handle);
+    } else {
+       /* Not handled yet */
+       return false;
+@@ -49,6 +66,29 @@ lower_image_samples(nir_builder *b, nir_intrinsic_instr *intr, unsigned arch)
+    return true;
+ }
+ 
++/* On v9, LD_TEX and LEA_TEX do not take a sample index. The descriptor for
++ * storage has an array element for each sample instead, and the number of
++ * samples in place of the depth, see pan_storage_texture_emit().
++ */
++static void
++lower_ms_image_to_array(nir_builder *b, nir_def *handle, nir_def **coords,
++                        nir_def *msaa_idx, enum glsl_sampler_dim *dim,
++                        bool *is_array)
++{
++   nir_def *index = msaa_idx;
++
++   if (*is_array) {
++      nir_def *samples = load_v9_image_samples(b, handle);
++      index = nir_iadd(
++         b, index, nir_imul(b, nir_channel(b, *coords, 2), samples));
++   }
++
++   *coords = nir_vec3(b, nir_channel(b, *coords, 0), nir_channel(b, *coords, 1),
++                      index);
++   *dim = GLSL_SAMPLER_DIM_2D;
++   *is_array = true;
++}
++
+ static nir_def *
+ pack_image_coords(nir_builder *b, nir_def *coords, nir_def *msaa_idx,
+                   enum glsl_sampler_dim dim, bool is_array, unsigned arch)
+@@ -79,8 +119,8 @@ pack_image_coords(nir_builder *b, nir_def *coords, nir_def *msaa_idx,
+       params[ch_idx++] = nir_channel(b, coords, i);
+ 
+    if (is_ms) {
+-      /* On bifrost, MSAA must be lowered */
+-      assert(arch >= 9);
++      /* On bifrost and v9, MSAA must be lowered */
++      assert(arch >= 10);
+       assert(msaa_idx != NULL);
+       params[ch_idx++] = msaa_idx;
+    }
+@@ -172,6 +212,9 @@ lower_image_load(nir_builder *b, nir_intrinsic_instr *intr, unsigned arch)
+ 
+    b->cursor = nir_before_instr(&intr->instr);
+ 
++   if (arch == 9 && dim == GLSL_SAMPLER_DIM_MS)
++      lower_ms_image_to_array(b, handle, &coords, msaa_idx, &dim, &image_array);
++
+    nir_def *packed = pack_image_coords(b, coords, msaa_idx, dim, image_array,
+                                        arch);
+    nir_def *new_def =
+@@ -208,6 +251,9 @@ lower_image_store(nir_builder *b, nir_intrinsic_instr *intr, unsigned arch)
+ 
+    b->cursor = nir_before_instr(&intr->instr);
+ 
++   if (arch == 9 && dim == GLSL_SAMPLER_DIM_MS)
++      lower_ms_image_to_array(b, handle, &coords, msaa_idx, &dim, &image_array);
++
+    nir_def *packed = pack_image_coords(b, coords, msaa_idx, dim, image_array,
+                                        arch);
+ 
+diff --git a/src/panfrost/lib/pan_texture.c b/src/panfrost/lib/pan_texture.c
+index 0cf499a..5922779 100644
+--- a/src/panfrost/lib/pan_texture.c
++++ b/src/panfrost/lib/pan_texture.c
+@@ -1338,6 +1338,41 @@ GENX(pan_sampled_texture_emit)(const struct pan_image_view *iview,
+    }
+ }
+ 
++#if PAN_ARCH == 9
++/* LD_TEX and LEA_TEX cannot address the samples of a texel here. Give them an
++ * array which has an element for each sample of each layer.
++ */
++static void
++pan_emit_ms_storage_payload(const struct pan_image_view *iview, void *payload)
++{
++   const struct pan_image_plane_ref pref =
++      pan_image_view_get_first_plane(iview);
++   const unsigned nr_samples = pref.image->props.nr_samples;
++
++   /* There are neither mipmaps nor planes with multisampling */
++   assert(iview->first_level == iview->last_level);
++   assert(util_format_get_num_planes(iview->format) == 1);
++
++   for (unsigned layer = iview->first_layer_or_z_slice;
++        layer <= iview->last_layer_or_z_slice; layer++) {
++      for (unsigned sample = 0; sample < nr_samples; sample++) {
++         struct mali_generic_plane_packed *plane = payload;
++
++         emit_generic_plane(iview, 0, iview->first_level, layer, plane);
++         pan_unpack(plane, GENERIC_PLANE, unpacked);
++         pan_pack(plane, GENERIC_PLANE, cfg) {
++            memcpy(&cfg, &unpacked, sizeof(cfg));
++            cfg.pointer += (uint64_t)sample * cfg.slice_stride;
++            cfg.size -= sample * cfg.slice_stride;
++            cfg.slice_stride = 0;
++         }
++
++         payload = plane + 1;
++      }
++   }
++}
++#endif
++
+ #if PAN_ARCH >= 9
+ void
+ GENX(pan_storage_texture_emit)(const struct pan_image_view *iview,
+@@ -1360,10 +1395,16 @@ GENX(pan_storage_texture_emit)(const struct pan_image_view *iview,
+    uint32_t mali_format =
+       GENX(pan_format_from_pipe_format)(iview->format)->hw;
+ 
+-   pan_emit_iview_texture_payload(iview, payload->cpu);
+-
+    unsigned array_size = pan_texture_get_array_size(iview);
+ 
++#if PAN_ARCH == 9
++   if (props->nr_samples > 1) {
++      pan_emit_ms_storage_payload(iview, payload->cpu);
++      array_size *= props->nr_samples;
++   } else
++#endif
++      pan_emit_iview_texture_payload(iview, payload->cpu);
++
+    struct pan_image_extent extent_px =
+       pan_texture_get_extent(iview, props);
+ 
+@@ -1381,6 +1422,10 @@ GENX(pan_storage_texture_emit)(const struct pan_image_view *iview,
+       cfg.height = extent_px.height;
+       if (iview->dim == MALI_TEXTURE_DIMENSION_3D)
+          cfg.depth = pan_image_view_3d_slice_count(iview);
++      else if (PAN_ARCH == 9)
++         /* No samples for the hardware, see pan_emit_ms_storage_payload(). It
++          * does not look at the depth, but the shaders do. */
++         cfg.depth = MAX2(props->nr_samples, 1);
+       else
+          cfg.sample_count = props->nr_samples;
+       cfg.texel_interleave = (props->modifier != DRM_FORMAT_MOD_LINEAR) ||

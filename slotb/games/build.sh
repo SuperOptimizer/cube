@@ -8,7 +8,7 @@ G="$CUBE_WORK/games"; T="$CUBE_WORK/ramroot"; D="$CUBE_WORK/desktop/root"; mkdir
 cores="2048 mrboom fceumm gambatte mgba gpsp beetle-bsnes beetle-psx melonds beetle-lynx beetle-ngp beetle-wswan beetle-vb prosystem stella2014 pokemini fmsx"
 apk=("$T/tool/sbin/apk.static" --arch aarch64 --root "$D" --no-cache --keys-dir "$D/etc/apk/keys" --repositories-file "$D/etc/apk/repositories")
 rm -rf root; mkdir root
-for p in retroarch-assets libretro-core-info $(printf 'libretro-%s ' $cores); do
+for p in retroarch-assets libretro-core-info vulkan-loader $(printf 'libretro-%s ' $cores); do
     for i in 1 2 3 4; do ls $p-[0-9]*.apk > /dev/null 2>&1 && break; "${apk[@]}" fetch $p > fetch.log 2>&1 || true; done
     f="$(ls $p-[0-9]*.apk)" || { cat fetch.log; exit 1; }
     "${apk[@]}" extract --destination root "$f" > extract.log 2>&1 || { cat extract.log; exit 1; }
@@ -16,6 +16,7 @@ done
 cd root; cp "$G"/cores/*.so usr/lib/libretro/ # Nintendo 64, PlayStation 2, GameCube and Wii
 cp "$G"/cores/*.info usr/share/libretro/info/; cp "$G"/cores/lib/* usr/lib/; mkdir -p usr/share/openps2bios; cp "$G"/cores/bios/* usr/share/openps2bios/
 cp -r "$G/cores/dolphin-emu" usr/share/
+tar -xf "$CUBE_WORK/mesa/vk.tar" # Vulkan (scripts/mesa.sh)
 a=usr/share/libretro/assets; mv $a assets; mkdir -p $a usr/share/libretro/autoconfig/udev usr/bin usr/local/bin etc
 mv assets/ozone $a/; mkdir -p $a/xmb/monochrome; mv $a/ozone/png/icons $a/xmb/monochrome/png # where it looks for the large ones; these fit the panel better
 rm -rf assets usr/share/{doc,licenses,man} $a/ozone/README.md

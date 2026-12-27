@@ -29,7 +29,7 @@ T820 handhelds, so this repo is only a small delta on top of
 | Fan | PWM channel 3, enable GPIO 121 | `pwm-fan`, `patches/kernel/0107`, `slotb/fan.sh` | works, by temperature |
 | Temperature limits | `soc-thmzone`, a virtual sensor | `patches/kernel/0108` | processors slowed at 85 °C (tried under load); switching off at 110 °C not tried |
 | Vibration | UMP9620 `0x2390` | upstream | works |
-| GPU | Mali-G57 | Panfrost | works: OpenGL ES 3.1 with Mesa (`scripts/mesa.sh`), `glcube` at 60 Hz |
+| GPU | Mali-G57 | Panfrost | works: OpenGL ES 3.1 and Vulkan 1.4 with Mesa (`scripts/mesa.sh`; Vulkan for this generation of Mali is ours, `patches/mesa`), `glcube` at 60 Hz |
 | Wi-Fi, Bluetooth | Marlin3-Lite over SDIO | upstream modules, `slotb/wifi.sh`, `slotb/bluetooth.sh` | Wi-Fi joins WPA2 on 5 GHz, about 2.8 MB/s seen; Bluetooth scans, pairing not tried |
 | Sound | AGDSP, UMP9620 codec | upstream modules, `slotb/sound.sh` | speakers work; headphones and microphone not tried |
 | Storage | UFS | upstream | detected, partitions listed; reading and writing not tried |

@@ -16,6 +16,7 @@ mkdir -p /run/user/1000 && chown cube:cube /run/user/1000 && chmod 700 /run/user
 su -s /bin/sh cube -c '
     export HOME=/home/cube XDG_RUNTIME_DIR=/run/user/1000 XDG_CURRENT_DESKTOP=labwc:wlroots XDG_SESSION_TYPE=wayland LIBSEAT_BACKEND=seatd
     export WLR_DRM_DEVICES=/dev/dri/card0 WLR_NO_HARDWARE_CURSORS=1 GDK_BACKEND=wayland MOZ_ENABLE_WAYLAND=1 LANG=C.UTF-8
+    export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1
     cd; exec dbus-run-session labwc' > /var/log/desktop.log 2>&1 &
 [ -p /run/pad-mouse ] || { mkfifo /run/pad-mouse; chgrp input /run/pad-mouse; chmod 620 /run/pad-mouse; } # games says there when it wants the pad
 pad-mouse > /var/log/pad-mouse.log 2>&1 &

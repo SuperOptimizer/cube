@@ -12,15 +12,16 @@ get() { # NAME COMMIT URL
 export CC="$M/wrap/clang" CXX="$M/wrap/clang++" AR=llvm-ar
 cpu="-mcpu=cortex-a55 -mtune=cortex-a76 -I$M/inst/usr/include -Wno-everything" # what both kinds of core here understand
 
-n64() { # Mupen64Plus-Next: GLideN64 on OpenGL ES 3, or angrylion's exact renderer on the processors; both of the N64's processors translated
+n64() { # Mupen64Plus-Next: GLideN64 on OpenGL ES 3, or an exact renderer: angrylion's on the processors, ParaLLEl-RDP on Vulkan; both of the N64's processors translated
     get n64 8623e490a8773fcb6c10f424cebbdb0ac44e88ea https://github.com/libretro/mupen64plus-libretro-nx.git; cd "$d"; git reset -q --hard; git clean -fdxq
     for p in "$here"/../patches/games/mupen64plus-next-*.patch; do tr -d '\r' < "$p" | git apply; done
     sed -i "s/std::end(cmd), GBI_Unknown)/std::end(cmd), \&GBI_Unknown)/" GLideN64/src/GBI.cpp # its address: the C++ library of GCC 15 takes no function here
-    run n64 make -j"$(nproc)" platform=unix ARCH=aarch64 WITH_DYNAREC=aarch64 FORCE_GLES3=1 LLE=1 HAVE_PARALLEL_RSP=1 HAVE_THR_AL=1 \
+    sed -i "1i #include <stdint.h>" mupen64plus-video-paraLLEl/parallel-rdp/util/aligned_alloc.cpp # as above
+    run n64 make -j"$(nproc)" platform=unix ARCH=aarch64 WITH_DYNAREC=aarch64 FORCE_GLES3=1 LLE=1 HAVE_PARALLEL_RSP=1 HAVE_PARALLEL_RDP=1 HAVE_THR_AL=1 \
         CC="$CC" CXX="$CXX" STRINGS=llvm-strings CPUFLAGS="$cpu" GL_LIB="-L$M/inst/usr/lib -lGLESv2" EGL_LIB="-lEGL"
     llvm-strip -o "$G/cores/mupen64plus_next_libretro.so" mupen64plus_next_libretro.so
 }
-ps2() { # ARMSX2: PCSX2 with translators for ARM64, on OpenGL ES 3.1 (Mesa has no Vulkan for this GPU). And a free BIOS, to be of use without a console's.
+ps2() { # ARMSX2: PCSX2 with translators for ARM64, on OpenGL ES 3.1. And a free BIOS, to be of use without a console's.
     get ps2 af32b49a9bf2712fdc6c440a1a4bb9fa800b34fd https://github.com/ARMSX2/ARMSX2.git; cd "$d"; git reset -q --hard
     local p; for p in "$here"/../patches/games/armsx2-*.patch; do tr -d '\r' < "$p" | git apply; done
     # libraries of its own to build with, so that the other builds find what they found before
@@ -56,8 +57,8 @@ ps2() { # ARMSX2: PCSX2 with translators for ARM64, on OpenGL ES 3.1 (Mesa has n
     run ps2bios make CC="$(command -v clang-23 || echo clang) -Wno-unknown-warning-option -Wno-error=unsequenced-volatile"
     mkdir -p "$G/cores/bios"; cp build/OpenPS2BIOS.bin LICENSE "$G/cores/bios/"
 }
-gc() { # Dolphin: GameCube and Wii, with its translator for ARM64, on OpenGL ES 3.1. No BIOS needed. "gc" is also the name of its directory.
-    get gc 28d9a231d98ebafd5f75bb5c5842bc2ac1796f55 https://github.com/libretro/dolphin.git; cd "$d"; git reset -q --hard
+gc() { # Dolphin: GameCube and Wii, with its translator for ARM64, on Vulkan or OpenGL ES 3.1. No BIOS needed. "gc" is also the name of its directory.
+    get gc 28d9a231d98ebafd5f75bb5c5842bc2ac1796f55 https://github.com/libretro/dolphin.git; cd "$d"; git reset -q --hard; git clean -fdq Source
     local p; for p in $(git config -f .gitmodules --get-regexp '\.path$' | cut -d' ' -f2 | grep -vE 'Externals/(Qt|FFmpeg-bin|libadrenotools|wil|gtest)$'); do
         [ -e "$p/.git" ] || run gcsub git submodule update --init --depth 1 -- "$p"; done
     for p in "$here"/../patches/games/dolphin-*.patch; do tr -d '\r' < "$p" | git apply; done
@@ -66,7 +67,7 @@ gc() { # Dolphin: GameCube and Wii, with its translator for ARM64, on OpenGL ES 
       for p in ar ranlib nm; do echo "set(CMAKE_${p^^} $(command -v llvm-$p))"; done; echo "set(CMAKE_FIND_ROOT_PATH $M/sysroot $M/inst)"; echo "set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)"
       for p in LIBRARY INCLUDE PACKAGE; do echo "set(CMAKE_FIND_ROOT_PATH_MODE_$p ONLY)"; done; } > "$G/gc.cmake"
     local f="-I$M/inst/usr/include -mtune=cortex-a76 -Wno-everything -DSKIP_KDSCHEDULER_TIMER_THREAD"; rm -rf build # (that: not calling the Wii's dead online service by itself)
-    run gc cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$G/gc.cmake" -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON -DUSE_SYSTEM_LIBS=OFF -DENABLE_VULKAN=OFF \
+    run gc cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$G/gc.cmake" -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON -DUSE_SYSTEM_LIBS=OFF -DENABLE_VULKAN=ON \
         -DENABLE_X11=OFF -DUSE_MGBA=OFF -DENABLE_LTO=ON -DCMAKE_C_FLAGS="$f" -DCMAKE_CXX_FLAGS="$f"
     run gc ninja -C build dolphin_libretro
     llvm-strip -o "$G/cores/dolphin_libretro.so" build/dolphin_libretro.so
