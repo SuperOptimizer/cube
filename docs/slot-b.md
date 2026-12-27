@@ -241,8 +241,12 @@ Tried with a pretended pad, the free BIOS and the default settings: four 3D exam
 PS2 development kit (one of them on the vector unit, 60 frames a second for two minutes,
 1.4 cores, 40 degrees, fan off; three of them compared with the exact software renderer,
 which gives the same picture); and a program of ours, started from a disc image, that shows buttons and sticks, with saving
-and loading. **No commercial game has been tried**, and they ask far more of the processors
-than these do; expect the heavier ones to be too slow.
+and loading.
+
+One commercial game, Shadow of the Colossus (USA, as `.chd`), its first minutes only: 60 frames a second standing in the
+shrine, 55 to 60 running through its hall, and 18 to 50 in the scenes before the title. Not tried outside or against a
+colossus. Vulkan is the faster one here (below), and "Blending Accuracy" on Full, which the emulator recommends for this game, costs
+nothing measurable.
 
 Without the speed limit, frames a second (60 is full speed), with version 1.60 of the console's BIOS:
 
@@ -253,9 +257,11 @@ Without the speed limit, frames a second (60 is full speed), with version 1.60 o
 | at three times | 70 | 86 |
 | at four times | 43 | 51 |
 | 360 letters a frame, each a picture of its own | 116 (45 before) | 109 |
+| Shadow of the Colossus, standing in the shrine | 73 | 91 |
+| the same, running | 60 | 74 |
 
-At the console's own resolution one processor core is the limit, the one that is the console's main processor, and the
-graphics chip has less to do with Vulkan. The pictures are the same but for rounding. One difference: in the console's
+At the console's own resolution the processors are the limit: in the small programs the core that is the console's main
+processor, in Shadow of the Colossus the one that prepares the drawing, and there Vulkan has less for it to do. The pictures are the same but for rounding. One difference: in the console's
 browser the light on the chosen memory card is now and then drawn twice for one frame with OpenGL (3 of 1,400 pictures),
 and never with Vulkan (2,600).
 
