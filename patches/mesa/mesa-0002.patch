@@ -1,0 +1,55 @@
+Subject: [PATCH] panfrost: let the draws of a batch overlap on Valhall
+
+Each tiler job depends on the one before, to keep the order of the draws.
+With a strict dependency a job only starts when the one before is completely
+done, which drains the geometry pipeline between two draws. The job header has
+a bit that relaxes this: the next job may start early, the primitives are
+still taken in in order.
+
+On a Mali-G57 MC4, a draw of two triangles then takes 0.9 us instead of 2.4,
+and the geometry of a GameCube game with 730 draws per frame 4.9 ms instead
+of 10.7. Thousands of draws of very different size on top of each other, with
+and without blending, give the same picture as before.
+---
+ src/panfrost/lib/pan_jc.h | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/src/panfrost/lib/pan_jc.h b/src/panfrost/lib/pan_jc.h
+index fd40ac2..64c9f55 100644
+--- a/src/panfrost/lib/pan_jc.h
++++ b/src/panfrost/lib/pan_jc.h
+@@ -144,6 +144,13 @@ pan_jc_add_job(struct pan_jc *jc, enum mali_job_type type, bool barrier,
+                bool suppress_prefetch, unsigned local_dep, unsigned global_dep,
+                const struct pan_ptr *job, bool inject)
+ {
++   /* A relaxed dependency lets a job begin before the job it depends on is
++    * done, while the tiler still takes in their primitives in order. A strict
++    * one drains the whole geometry pipeline between two draws, which can take
++    * longer than the draws. Measured and tested on Mali-G57 (v9) only.
++    */
++   bool relax_tiler_dep = false;
++
+    if (job_uses_tiling(type)) {
+       /* Tiler jobs must be chained, and on Midgard, the first tiler
+        * job must depend on the write value job, whose index we
+@@ -152,9 +159,10 @@ pan_jc_add_job(struct pan_jc *jc, enum mali_job_type type, bool barrier,
+       if (PAN_ARCH <= 5 && !jc->write_value_index)
+          jc->write_value_index = ++jc->job_index;
+ 
+-      if (jc->tiler_dep && !inject)
++      if (jc->tiler_dep && !inject) {
+          global_dep = jc->tiler_dep;
+-      else if (PAN_ARCH <= 5)
++         relax_tiler_dep = PAN_ARCH >= 9;
++      } else if (PAN_ARCH <= 5)
+          global_dep = jc->write_value_index;
+    }
+ 
+@@ -171,6 +179,7 @@ pan_jc_add_job(struct pan_jc *jc, enum mali_job_type type, bool barrier,
+       header.index = index;
+       header.dependency_1 = local_dep;
+       header.dependency_2 = global_dep;
++      header.relax_dependency_2 = relax_tiler_dep;
+ 
+       if (inject)
+          header.next = jc->first_job;

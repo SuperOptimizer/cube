@@ -1,0 +1,124 @@
+Subject: [PATCH] panfrost: keep the CPU mapping of BOs in the BO cache
+
+A BO lost its mapping when it went into the cache, and got a new one when it
+came out again. That happens to every descriptor pool of every batch. The
+system calls are not the worst: each page that is written to afterwards costs
+a page fault. In a game with 14 batches per frame that was 630 faults and
+1.4 ms of kernel time per frame, on the thread that draws.
+
+Also, don't tell the kernel the name of a BO again if it still is the same.
+---
+ src/gallium/drivers/panfrost/pan_bo.c | 48 ++++++++++++++++-----------
+ src/gallium/drivers/panfrost/pan_bo.h |  5 +++
+ 2 files changed, 33 insertions(+), 20 deletions(-)
+
+diff --git a/src/gallium/drivers/panfrost/pan_bo.c b/src/gallium/drivers/panfrost/pan_bo.c
+index 29c2263..4f4a173 100644
+--- a/src/gallium/drivers/panfrost/pan_bo.c
++++ b/src/gallium/drivers/panfrost/pan_bo.c
+@@ -120,6 +120,22 @@ err_alloc:
+    return NULL;
+ }
+ 
++static void
++panfrost_bo_munmap(struct panfrost_bo *bo)
++{
++   PAN_TRACE_FUNC(PAN_TRACE_GL_BO);
++
++   if (!bo->ptr.cpu)
++      return;
++
++   if (os_munmap((void *)(uintptr_t)bo->ptr.cpu, panfrost_bo_size(bo))) {
++      mesa_loge("munmap failed: %s", strerror(errno));
++      abort();
++   }
++
++   bo->ptr.cpu = NULL;
++}
++
+ static void
+ panfrost_bo_free(struct panfrost_bo *bo)
+ {
+@@ -129,6 +145,8 @@ panfrost_bo_free(struct panfrost_bo *bo)
+    struct pan_kmod_vm *vm = bo->dev->kmod.vm;
+    uint64_t gpu_va = bo->ptr.gpu;
+ 
++   panfrost_bo_munmap(bo);
++
+    /* reset_bo_slot() will undo the poisoning done in simple_mtx_destroy(), but
+     * we need it for the valgrind annotation.
+     */
+@@ -275,7 +293,7 @@ panfrost_bo_cache_put(struct panfrost_bo *bo)
+    panfrost_bo_cache_evict_stale_bos(dev);
+ 
+    /* Update the label to help debug BO cache memory usage issues */
+-   panfrost_bo_set_label(bo, "Unused (BO cache)");
++   panfrost_bo_replace_label(bo, "Unused (BO cache)", false);
+ 
+    /* Must be last */
+    pthread_mutex_unlock(&dev->bo_cache.lock);
+@@ -322,22 +340,6 @@ panfrost_bo_mmap(struct panfrost_bo *bo)
+    return 0;
+ }
+ 
+-static void
+-panfrost_bo_munmap(struct panfrost_bo *bo)
+-{
+-   PAN_TRACE_FUNC(PAN_TRACE_GL_BO);
+-
+-   if (!bo->ptr.cpu)
+-      return;
+-
+-   if (os_munmap((void *)(uintptr_t)bo->ptr.cpu, panfrost_bo_size(bo))) {
+-      mesa_loge("munmap failed: %s", strerror(errno));
+-      abort();
+-   }
+-
+-   bo->ptr.cpu = NULL;
+-}
+-
+ struct panfrost_bo *
+ panfrost_bo_create(struct panfrost_device *dev, size_t size, uint32_t flags,
+                    const char *label)
+@@ -406,7 +408,9 @@ panfrost_bo_create(struct panfrost_device *dev, size_t size, uint32_t flags,
+                                panfrost_bo_size(bo), NULL);
+    }
+ 
+-   panfrost_bo_set_label(bo, label);
++   /* Most BOs come out of the cache for the same use as before */
++   panfrost_bo_replace_label(bo, label, bo->kernel_label != label);
++   bo->kernel_label = label;
+    bo->seqno++;
+    bo->gpu_written = false;
+ 
+@@ -445,8 +449,12 @@ panfrost_bo_unreference(struct panfrost_bo *bo)
+     * the slot has been returned already.
+     */
+    if (bo->dev && p_atomic_read(&bo->refcnt) == 0) {
+-      /* When the reference count goes to zero, we need to cleanup */
+-      panfrost_bo_munmap(bo);
++      /* The CPU mapping stays as long as the BO is in the cache. Mapping it
++       * again would mean a page fault for each of its pages, for every batch.
++       * Only 32-bit processes need the address space more.
++       */
++      if (sizeof(void *) < 8)
++         panfrost_bo_munmap(bo);
+ 
+       if (dev->debug & (PAN_DBG_TRACE | PAN_DBG_SYNC))
+          pandecode_inject_free(dev->decode_ctx, bo->ptr.gpu,
+diff --git a/src/gallium/drivers/panfrost/pan_bo.h b/src/gallium/drivers/panfrost/pan_bo.h
+index b617ba8..ffcbb56 100644
+--- a/src/gallium/drivers/panfrost/pan_bo.h
++++ b/src/gallium/drivers/panfrost/pan_bo.h
+@@ -82,6 +82,11 @@ struct panfrost_bo {
+     */
+    const char *label;
+ 
++   /* The label panfrost_bo_create() last gave to the kernel. Only for
++    * comparison, it might have been freed.
++    */
++   const char *kernel_label;
++
+    /* Lock used to protect concurrent access to flags and label. */
+    simple_mtx_t lock;
+ };

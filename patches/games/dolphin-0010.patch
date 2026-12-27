@@ -1,0 +1,809 @@
+Subject: [PATCH] libretro: let the CPU thread run up to a frame ahead of the
+ frontend
+
+In dual core mode, retro_run() let the CPU thread emulate one frame, stopped
+it at the end, and waited until the video thread had drawn the rest. So the
+two threads worked mostly one after the other, and a frame took the sum of
+both instead of the longer one.
+
+Now the CPU thread goes on into the next frame while the frontend's thread
+draws this one, and stops when it is a whole frame ahead. The end of a frame
+is marked in the queue of requests to the video thread. Everything that needs
+the machine at rest first brings both threads to the end of a frame: states,
+reset, cheats, controllers, changed options, the loss of the graphics context,
+and unloading.
+
+A button can reach the game up to a frame later than before. The core option
+"Emulate Ahead (Dual Core)" switches it off.
+---
+ Source/Core/Common/BlockingLoop.h             |  14 ++
+ Source/Core/Core/Core.cpp                     |  15 +-
+ Source/Core/DolphinLibretro/Boot.cpp          |   2 +
+ Source/Core/DolphinLibretro/CMakeLists.txt    |   1 +
+ .../Core/DolphinLibretro/Common/Options.cpp   |  19 ++
+ Source/Core/DolphinLibretro/Common/Options.h  |   1 +
+ Source/Core/DolphinLibretro/FrameAhead.cpp    | 190 ++++++++++++++++++
+ Source/Core/DolphinLibretro/FrameAhead.h      |  56 ++++++
+ Source/Core/DolphinLibretro/Host.cpp          |   2 +
+ Source/Core/DolphinLibretro/Input.cpp         |   2 +
+ Source/Core/DolphinLibretro/Main.cpp          |  15 +-
+ Source/Core/DolphinLibretro/Video.cpp         |   2 +
+ Source/Core/VideoCommon/AsyncRequests.cpp     |  14 ++
+ Source/Core/VideoCommon/Fifo.cpp              |  54 +++++
+ Source/Core/VideoCommon/Fifo.h                |   7 +
+ Source/Core/VideoCommon/VideoBackendBase.cpp  |  12 +-
+ 16 files changed, 402 insertions(+), 4 deletions(-)
+ create mode 100644 Source/Core/DolphinLibretro/FrameAhead.cpp
+ create mode 100644 Source/Core/DolphinLibretro/FrameAhead.h
+
+diff --git a/Source/Core/Common/BlockingLoop.h b/Source/Core/Common/BlockingLoop.h
+index 472a84b..c77b22b 100644
+--- a/Source/Core/Common/BlockingLoop.h
++++ b/Source/Core/Common/BlockingLoop.h
+@@ -133,6 +133,14 @@ public:
+     {
+       payload();
+ 
++      if (m_leave)
++      {
++        // Not done: Wait() keeps waiting until the next Run() is.
++        m_leave = false;
++        m_running_state.store(STATE_NEED_EXECUTION);
++        return;
++      }
++
+       switch (m_running_state.load())
+       {
+       case STATE_NEED_EXECUTION:
+@@ -197,6 +205,10 @@ public:
+     m_done_event.Set();
+   }
+ 
++  // Called by the payload: Run() returns, but the loop does not count as stopped. The work that is
++  // left waits for the next Run().
++  void Leave() { m_leave = true; }
++
+   // Quits the main loop.
+   // By default, it will wait until the main loop quits.
+   // Be careful to not use the blocking way within the payload of the Run() method.
+@@ -251,6 +263,8 @@ private:
+   };
+   std::atomic<int> m_running_state;  // must be of type RUNNING_TYPE
+ 
++  bool m_leave = false;  // Only used by the thread in Run().
++
+   Flag m_may_sleep;  // If this is set, we fall back from the busy loop to an event based
+                      // synchronization.
+ };
+diff --git a/Source/Core/Core/Core.cpp b/Source/Core/Core/Core.cpp
+index bd71c0a..f347c4c 100644
+--- a/Source/Core/Core/Core.cpp
++++ b/Source/Core/Core/Core.cpp
+@@ -79,6 +79,10 @@
+ 
+ #include "DiscIO/RiivolutionPatcher.h"
+ 
++#ifdef __LIBRETRO__
++#include "DolphinLibretro/FrameAhead.h"
++#endif
++
+ #include "InputCommon/ControlReference/ControlReference.h"
+ #include "InputCommon/ControllerInterface/ControllerInterface.h"
+ #include "InputCommon/GCAdapter.h"
+@@ -867,6 +871,9 @@ void SaveScreenShot(std::string_view name)
+ 
+ static bool PauseAndLock(Core::System& system)
+ {
++#ifdef __LIBRETRO__
++  Libretro::FrameAhead::Settle();
++#endif
+   s_core_mutex.lock();
+ 
+   if (!IsRunning(system))
+@@ -988,6 +995,12 @@ void Callback_FramePresented(const PresentInfo& present_info)
+ // Called from VideoInterface::Update (CPU thread) at emulated field boundaries
+ void Callback_NewField(Core::System& system)
+ {
++#ifdef __LIBRETRO__
++  const bool is_frame_ahead_active = Libretro::FrameAhead::IsActive();
++  if (is_frame_ahead_active)
++    Libretro::FrameAhead::OnNewField(system);
++  else
++#endif
+   if (s_frame_step)
+   {
+ #ifndef __LIBRETRO__
+@@ -1009,7 +1022,7 @@ void Callback_NewField(Core::System& system)
+ 
+   AchievementManager::GetInstance().DoFrame();
+ #ifdef __LIBRETRO__
+-  if (system.IsDualCoreMode())
++  if (system.IsDualCoreMode() && !is_frame_ahead_active)
+     system.GetFifo().StopGpuLoop();
+   // frontend waiting on audio here holds the thread while
+   // the frame is presented.
+diff --git a/Source/Core/DolphinLibretro/Boot.cpp b/Source/Core/DolphinLibretro/Boot.cpp
+index 20935d4..95215df 100644
+--- a/Source/Core/DolphinLibretro/Boot.cpp
++++ b/Source/Core/DolphinLibretro/Boot.cpp
+@@ -32,6 +32,7 @@
+ #include "DolphinLibretro/Common/VFile.h"
+ #include "DolphinLibretro/Common/Globals.h"
+ #include "DolphinLibretro/Common/Options.h"
++#include "DolphinLibretro/FrameAhead.h"
+ #include "DolphinLibretro/Video.h"
+ #include "DolphinLibretro/VR.h"
+ #include "DolphinLibretro/VideoContexts/ContextStatus.h"
+@@ -884,6 +885,7 @@ void retro_unload_game(void)
+ {
+   auto& system = Core::System::GetInstance();
+   Libretro::g_serialize_size = 0;
++  Libretro::FrameAhead::Stop();
+ 
+   if (Core::IsRunning(system))
+   {
+diff --git a/Source/Core/DolphinLibretro/CMakeLists.txt b/Source/Core/DolphinLibretro/CMakeLists.txt
+index 2ef2c9d..e1f8cf1 100644
+--- a/Source/Core/DolphinLibretro/CMakeLists.txt
++++ b/Source/Core/DolphinLibretro/CMakeLists.txt
+@@ -2,6 +2,7 @@
+ add_library(dolphin_libretro SHARED
+   Audio.cpp
+   Boot.cpp
++  FrameAhead.cpp
+   Host.cpp
+   Input.cpp
+   Log.cpp
+diff --git a/Source/Core/DolphinLibretro/Common/Options.cpp b/Source/Core/DolphinLibretro/Common/Options.cpp
+index 05c67e3..cf42237 100644
+--- a/Source/Core/DolphinLibretro/Common/Options.cpp
++++ b/Source/Core/DolphinLibretro/Common/Options.cpp
+@@ -2,6 +2,7 @@
+ #include <libretro.h>
+ #include <cstdlib>
+ #include "DolphinLibretro/Common/Options.h"
++#include "DolphinLibretro/FrameAhead.h"
+ 
+ namespace Libretro
+ {
+@@ -175,6 +176,21 @@ static struct retro_core_option_v2_definition option_defs[] = {
+     },
+     "enabled"
+   },
++  {
++    Libretro::Options::core::CPU_FRAME_AHEAD,
++    "Core > Emulate Ahead (Dual Core)",
++    "Emulate Ahead (Dual Core)",
++    "Emulate the next frame's CPU work while the current frame is drawn, instead of one after the "
++    "other. Much faster; the game can react up to a frame later. Disable for run-ahead.",
++    nullptr,
++    CATEGORY_CORE,
++    {
++      { "disabled", "Disabled" },
++      { "enabled",  "Enabled" },
++      { nullptr, nullptr }
++    },
++    "enabled"
++  },
+   {
+     Libretro::Options::core::MAIN_SYNC_GPU,
+     "Core > Synchronize GPU Thread",
+@@ -2270,6 +2286,9 @@ void CheckForUpdatedVariables()
+   if (!updated)
+     return;
+ 
++  // What the options change was never meant to change under a running CPU thread.
++  FrameAhead::Settle();
++
+   for (auto& [key, dirty] : optionDirty)
+   {
+     retro_variable var{key.c_str()};
+diff --git a/Source/Core/DolphinLibretro/Common/Options.h b/Source/Core/DolphinLibretro/Common/Options.h
+index a692c6f..afc6794 100644
+--- a/Source/Core/DolphinLibretro/Common/Options.h
++++ b/Source/Core/DolphinLibretro/Common/Options.h
+@@ -164,6 +164,7 @@ namespace core {
+   constexpr const char CPU_CLOCK_RATE[] = "dolphin_cpu_clock_rate";
+   constexpr const char EMULATION_SPEED[] = "dolphin_emulation_speed";
+   constexpr const char MAIN_CPU_THREAD[] = "dolphin_main_cpu_thread";
++  constexpr const char CPU_FRAME_AHEAD[] = "dolphin_cpu_frame_ahead";
+   constexpr const char MAIN_SYNC_GPU[] = "dolphin_sync_gpu";
+   constexpr const char MAIN_LOAD_GAME_INTO_MEMORY[] = "dolphin_main_load_game_into_memory";
+   constexpr const char MAIN_PRECISION_FRAME_TIMING[] = "dolphin_precision_frame_timing";
+diff --git a/Source/Core/DolphinLibretro/FrameAhead.cpp b/Source/Core/DolphinLibretro/FrameAhead.cpp
+new file mode 100644
+index 0000000..1294efb
+--- /dev/null
++++ b/Source/Core/DolphinLibretro/FrameAhead.cpp
+@@ -0,0 +1,190 @@
++// Copyright 2026 Dolphin Emulator Project
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#include "DolphinLibretro/FrameAhead.h"
++
++#include <atomic>
++#include <mutex>
++#include <thread>
++#include <utility>
++
++#include "Core/Core.h"
++#include "Core/HW/CPU.h"
++#include "Core/System.h"
++#include "DolphinLibretro/Common/Globals.h"
++#include "DolphinLibretro/Common/Options.h"
++#include "VideoCommon/AsyncRequests.h"
++#include "VideoCommon/Fifo.h"
++
++namespace Libretro::FrameAhead
++{
++static std::atomic<bool> s_active{false};
++
++static std::mutex s_lock;
++// Guarded by s_lock
++static u64 s_frames_wanted;  // by the frontend
++static u64 s_frames_emulated;
++// The CPU thread waits for us: it is far enough ahead, or it was only just started
++static bool s_cpu_waits;
++
++static std::atomic<bool> s_settling{false};
++static std::atomic<bool> s_program_ended{false};
++
++// Only used by the frontend's thread
++static u64 s_frames_drawn;
++static u64 s_frames_to_draw;
++// How far the video thread has to get in the FIFO for the last of s_frames_drawn
++static u64 s_fifo_end;
++static bool s_is_drawing;
++static std::thread::id s_thread;
++static std::function<void()> s_picture;
++static bool s_is_option_read;
++static bool s_option;
++
++void Configure(Core::System& system)
++{
++  // Not GetCached(): until an option is changed for the first time, that one only has the default
++  if (Options::IsUpdated(Options::core::CPU_FRAME_AHEAD) || !s_is_option_read)
++  {
++    s_option = GetOption<bool>(Options::core::CPU_FRAME_AHEAD, true);
++    s_is_option_read = true;
++  }
++
++  const bool active = system.IsDualCoreMode() && s_option;
++  if (active == s_active.load())
++    return;
++
++  Settle();
++
++  std::lock_guard lock(s_lock);
++  s_frames_wanted = s_frames_emulated = s_frames_drawn = s_frames_to_draw = 0;
++  s_cpu_waits = true;
++  s_program_ended.store(false);
++  s_picture = nullptr;
++  s_thread = std::this_thread::get_id();
++  s_active.store(active);
++}
++
++bool RunFrame(Core::System& system)
++{
++  if (!s_active.load())
++    return false;
++
++  // Its CPU thread is stopped, but not by us and for good
++  if (s_program_ended.load())
++    return true;
++
++  s_thread = std::this_thread::get_id();
++
++  bool resume;
++  {
++    std::lock_guard lock(s_lock);
++    ++s_frames_wanted;
++    resume = std::exchange(s_cpu_waits, false);
++  }
++  ++s_frames_to_draw;
++  if (resume)
++    Core::SetState(system, Core::State::Running, false);
++
++  if (auto picture = std::exchange(s_picture, nullptr))
++    picture();
++
++  s_is_drawing = true;
++  while (!IsMarkReached() && !s_program_ended.load() && Core::IsRunningOrStarting(system))
++    system.GetFifo().RunGpuLoop();
++  s_is_drawing = false;
++  return true;
++}
++
++void Settle()
++{
++  auto& system = Core::System::GetInstance();
++  if (!s_active.load() || s_is_drawing || std::this_thread::get_id() != s_thread ||
++      !Core::IsRunning(system))
++  {
++    return;
++  }
++
++  s_is_drawing = true;
++  {
++    std::lock_guard lock(s_lock);
++    s_settling.store(true);
++  }
++  // It might have stopped already
++  while (Core::GetState(system) == Core::State::Running && !s_program_ended.load())
++    system.GetFifo().RunGpuLoop();
++  system.GetFifo().FinishGpuLoop();
++  s_settling.store(false);
++  s_is_drawing = false;
++}
++
++void ForgetPicture()
++{
++  s_picture = nullptr;
++}
++
++void Stop()
++{
++  Settle();
++  s_active.store(false);
++  s_picture = nullptr;
++  s_is_option_read = false;
++}
++
++bool IsActive()
++{
++  return s_active.load(std::memory_order_relaxed);
++}
++
++void OnNewField(Core::System& system)
++{
++  bool settling;
++  {
++    std::lock_guard lock(s_lock);
++    ++s_frames_emulated;
++    settling = s_settling.load();
++    // First this: whoever sees the CPU thread stopped finds the mark in the queue
++    AsyncRequests::GetInstance()->PushEvent([fifo_end = system.GetFifo().GetFilledUpTo()] {
++      ++s_frames_drawn;
++      s_fifo_end = fifo_end;
++    });
++    if (settling || s_frames_emulated > s_frames_wanted)
++    {
++      s_cpu_waits = true;
++      system.GetCPU().Break();
++    }
++  }
++
++  if (settling)
++    system.GetFifo().StopGpuLoop();
++}
++
++void OnProgramEnd()
++{
++  s_program_ended.store(true);
++}
++
++bool IsDrawingFrame()
++{
++  return s_active.load(std::memory_order_relaxed) && s_is_drawing &&
++         !s_settling.load(std::memory_order_relaxed);
++}
++
++bool IsMarkReached()
++{
++  return IsDrawingFrame() && s_frames_drawn >= s_frames_to_draw;
++}
++
++bool IsFrameDone(u64 fifo_position)
++{
++  return IsMarkReached() && fifo_position >= s_fifo_end;
++}
++
++bool KeepPicture(std::function<void()> present)
++{
++  if (!s_settling.load(std::memory_order_relaxed))
++    return false;
++  s_picture = std::move(present);
++  return true;
++}
++}  // namespace Libretro::FrameAhead
+diff --git a/Source/Core/DolphinLibretro/FrameAhead.h b/Source/Core/DolphinLibretro/FrameAhead.h
+new file mode 100644
+index 0000000..1af399c
+--- /dev/null
++++ b/Source/Core/DolphinLibretro/FrameAhead.h
+@@ -0,0 +1,56 @@
++// Copyright 2026 Dolphin Emulator Project
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++#include <functional>
++
++#include "Common/CommonTypes.h"
++
++namespace Core
++{
++class System;
++}
++
++// Dual core: retro_run() used to let the CPU thread emulate one frame, stop it, and then wait for
++// the rest of that frame's drawing, so that the two threads mostly worked one after the other. Here
++// the CPU thread goes on, up to one frame ahead of the frontend, while the frontend's thread draws.
++//
++// Where a frame ends is marked in the queue of requests to the video thread, together with how far
++// the FIFO was filled: a game can wait for its commands to be carried out before it goes on, so the
++// frontend's thread must not leave them undone because the next mark is there already.
++//
++// Everything in the
++// frontend that needs a machine at rest (saving, loading, changed options, the end) calls Settle()
++// first, which brings both threads to the end of a frame.
++namespace Libretro::FrameAhead
++{
++// Frontend thread. Before the first frame, and at each one: takes over the core option.
++void Configure(Core::System& system);
++// Frontend thread. A frame. False: not active, nothing was done.
++bool RunFrame(Core::System& system);
++// Frontend thread, outside of retro_run()'s drawing: stops the CPU thread at the end of its frame
++// and draws what is left. Does nothing when not active, or on another thread.
++void Settle();
++// Frontend thread. After a state was loaded: the picture that waits is of the past.
++void ForgetPicture();
++// Frontend thread. Before the game is unloaded or its graphics context is taken away: settles, and
++// is not active any more, until the next Configure().
++void Stop();
++
++// CPU thread
++bool IsActive();
++void OnNewField(Core::System& system);
++// The program has ended by itself, and the CPU thread is stopped for good
++void OnProgramEnd();
++
++// Video thread (the frontend's).
++// In RunFrame()
++bool IsDrawingFrame();
++// All requests that belong to the frontend's frame are done
++bool IsMarkReached();
++// And all its commands, with this much taken out of the FIFO since the start
++bool IsFrameDone(u64 fifo_position);
++// True: the machine is being settled, the picture is for the next retro_run().
++bool KeepPicture(std::function<void()> present);
++}  // namespace Libretro::FrameAhead
+diff --git a/Source/Core/DolphinLibretro/Host.cpp b/Source/Core/DolphinLibretro/Host.cpp
+index 2c3caa7..6ba8833 100644
+--- a/Source/Core/DolphinLibretro/Host.cpp
++++ b/Source/Core/DolphinLibretro/Host.cpp
+@@ -16,6 +16,7 @@
+ #include "Core/Host.h"
+ #include "Core/System.h"
+ #include "DolphinLibretro/Common/Globals.h"
++#include "DolphinLibretro/FrameAhead.h"
+ #include "VideoCommon/Fifo.h"
+ 
+ std::vector<std::string> Host_GetPreferredLocales()
+@@ -42,6 +43,7 @@ void Host_Message(HostMessageID id)
+   {
+     // The CPU is stopped for good, no end of a frame will come any more: let retro_run() out of
+     // RunGpuLoop(), it then tells the frontend.
++    Libretro::FrameAhead::OnProgramEnd();
+     Libretro::g_program_ended = true;
+     Core::System& system = Core::System::GetInstance();
+     if (system.IsDualCoreMode())
+diff --git a/Source/Core/DolphinLibretro/Input.cpp b/Source/Core/DolphinLibretro/Input.cpp
+index 3a6fc26..54a8755 100644
+--- a/Source/Core/DolphinLibretro/Input.cpp
++++ b/Source/Core/DolphinLibretro/Input.cpp
+@@ -37,6 +37,7 @@
+ #include "DolphinLibretro/Input.h"
+ #include "DolphinLibretro/Common/Globals.h"
+ #include "DolphinLibretro/Common/Options.h"
++#include "DolphinLibretro/FrameAhead.h"
+ #include "DolphinLibretro/VR.h"
+ #ifdef CIFACE_USE_DUALSHOCKUDPCLIENT
+ #include "InputCommon/ControllerInterface/DualShockUDPClient/DualShockUDPClient.h"
+@@ -1283,6 +1284,7 @@ static unsigned wii_port_device(unsigned device, bool altGCPorts)
+ 
+ void retro_set_controller_port_device(unsigned port, unsigned device)
+ {
++  Libretro::FrameAhead::Settle();
+   auto& system = Core::System::GetInstance();
+   bool altGCPorts = Libretro::Options::GetCached<bool>(Libretro::Options::sysconf::ALT_GC_PORTS_ON_WII);
+ 
+diff --git a/Source/Core/DolphinLibretro/Main.cpp b/Source/Core/DolphinLibretro/Main.cpp
+index ea1e4b2..91e3330 100644
+--- a/Source/Core/DolphinLibretro/Main.cpp
++++ b/Source/Core/DolphinLibretro/Main.cpp
+@@ -42,6 +42,7 @@
+ #include "DolphinLibretro/Audio.h"
+ #include "DolphinLibretro/Input.h"
+ #include "DolphinLibretro/Common/Options.h"
++#include "DolphinLibretro/FrameAhead.h"
+ #include "DolphinLibretro/Video.h"
+ #include "DolphinLibretro/VR.h"
+ #include "VideoBackends/OGL/OGLTexture.h"
+@@ -254,6 +255,7 @@ void retro_get_system_av_info(retro_system_av_info* info)
+ 
+ void retro_reset(void)
+ {
++  Libretro::FrameAhead::Settle();
+   Core::System::GetInstance().GetProcessorInterface().ResetButton_Tap();
+ }
+ 
+@@ -301,6 +303,7 @@ void retro_run(void)
+   Libretro::Input::Update();
+ 
+   Core::System& system = Core::System::GetInstance();
++  Libretro::FrameAhead::Configure(system);
+ 
+   if (Core::GetState(system) == Core::State::Starting &&
+       !Libretro::g_emuthread_launched)
+@@ -567,8 +570,11 @@ void retro_run(void)
+ 
+   if (system.IsDualCoreMode())
+   {
+-    Core::DoFrameStep(system);
+-    system.GetFifo().RunGpuLoop();
++    if (!Libretro::FrameAhead::RunFrame(system))
++    {
++      Core::DoFrameStep(system);
++      system.GetFifo().RunGpuLoop();
++    }
+   }
+   else
+   {
+@@ -589,6 +595,7 @@ size_t retro_serialize_size(void)
+   if (!Core::IsRunning(system))
+     return 0;
+ 
++  Libretro::FrameAhead::Settle();
+   AsyncRequests* ar = AsyncRequests::GetInstance();
+ 
+   if (system.IsDualCoreMode())
+@@ -613,6 +620,7 @@ bool retro_serialize(void* data, size_t size)
+   if (!Core::IsRunning(system))
+     return false;
+ 
++  Libretro::FrameAhead::Settle();
+   AsyncRequests* ar = AsyncRequests::GetInstance();
+ 
+   if (system.IsDualCoreMode())
+@@ -646,6 +654,7 @@ bool retro_unserialize(const void* data, size_t size)
+   if (!Core::IsRunning(system))
+     return false;
+ 
++  Libretro::FrameAhead::Settle();
+   AsyncRequests* ar = AsyncRequests::GetInstance();
+ 
+   if (system.IsDualCoreMode())
+@@ -670,6 +679,7 @@ bool retro_unserialize(const void* data, size_t size)
+ 
+   if (!complete)
+     ERROR_LOG_FMT(CORE, "Savestate is incomplete or from another version");
++  Libretro::FrameAhead::ForgetPicture();
+   return complete;
+ }
+ 
+@@ -762,6 +772,7 @@ static void enable_cheat_by_code(bool enabled, const char* code)
+ // reset cheats to off
+ void retro_cheat_reset(void)
+ {
++  Libretro::FrameAhead::Settle();
+   const bool importCheats = Libretro::GetOption<bool>(Libretro::Options::retroarch_core::CHEATS_IMPORT, true);
+ 
+   if (!Config::AreCheatsEnabled() || !importCheats)
+diff --git a/Source/Core/DolphinLibretro/Video.cpp b/Source/Core/DolphinLibretro/Video.cpp
+index 83d1810..d26b243 100644
+--- a/Source/Core/DolphinLibretro/Video.cpp
++++ b/Source/Core/DolphinLibretro/Video.cpp
+@@ -40,6 +40,7 @@
+ #include "Core/Host.h"
+ #include "Core/System.h"
+ #include "DolphinLibretro/Common/Options.h"
++#include "DolphinLibretro/FrameAhead.h"
+ #include "DolphinLibretro/VR.h"
+ #include "DolphinLibretro/VideoContexts/ContextStatus.h"
+ 
+@@ -565,6 +566,7 @@ bool Video_InitializeBackend()
+ void ContextDestroy(void)
+ {
+   DEBUG_LOG_FMT(VIDEO, "Video - ContextDestroy!");
++  Libretro::FrameAhead::Stop();
+ 
+   g_context_status.MarkDestroyed();
+ 
+diff --git a/Source/Core/VideoCommon/AsyncRequests.cpp b/Source/Core/VideoCommon/AsyncRequests.cpp
+index 7348724..d15411d 100644
+--- a/Source/Core/VideoCommon/AsyncRequests.cpp
++++ b/Source/Core/VideoCommon/AsyncRequests.cpp
+@@ -5,6 +5,10 @@
+ 
+ #include "Core/System.h"
+ 
++#ifdef __LIBRETRO__
++#include "DolphinLibretro/FrameAhead.h"
++#endif
++
+ #include "VideoCommon/Fifo.h"
+ #include "VideoCommon/VertexManagerBase.h"
+ #include "VideoCommon/VideoBackendBase.h"
+@@ -19,6 +23,12 @@ void AsyncRequests::PullEvents()
+   if (m_queue.Empty())
+     return;
+ 
++#ifdef __LIBRETRO__
++  // What is in there belongs to the next frame.
++  if (Libretro::FrameAhead::IsMarkReached())
++    return;
++#endif
++
+   // This is only called if the queue isn't empty.
+   // So just flush the pipeline to get accurate results.
+   g_vertex_manager->Flush();
+@@ -27,6 +37,10 @@ void AsyncRequests::PullEvents()
+   {
+     std::invoke(std::move(m_queue.Front()));
+     m_queue.Pop();
++#ifdef __LIBRETRO__
++    if (Libretro::FrameAhead::IsMarkReached())
++      return;
++#endif
+   }
+ }
+ 
+diff --git a/Source/Core/VideoCommon/Fifo.cpp b/Source/Core/VideoCommon/Fifo.cpp
+index 399e405..271a80a 100644
+--- a/Source/Core/VideoCommon/Fifo.cpp
++++ b/Source/Core/VideoCommon/Fifo.cpp
+@@ -22,6 +22,9 @@
+ #include "Core/Host.h"
+ #include "Core/System.h"
+ 
++#ifdef __LIBRETRO__
++#include "DolphinLibretro/FrameAhead.h"
++#endif
+ #include "VideoCommon/AsyncRequests.h"
+ #include "VideoCommon/CPMemory.h"
+ #include "VideoCommon/CommandProcessor.h"
+@@ -151,6 +154,26 @@ void FifoManager::StopGpuLoop()
+   m_stop_gpu_loop_requested.store(true);
+   m_gpu_mainloop.Stop(Common::BlockingLoop::StopMode::NonBlock);
+ }
++
++void FifoManager::FinishGpuLoop()
++{
++  const bool was_running = m_emu_running_state.IsSet();
++  m_emu_running_state.Set();
++  // Twice: a stop that was asked for before ends the first one without doing anything.
++  for (int i = 0; i < 2; ++i)
++  {
++    m_stop_gpu_loop_requested.store(true);
++    RunGpuLoop();
++  }
++  m_emu_running_state.Set(was_running);
++}
++
++u64 FifoManager::GetFilledUpTo() const
++{
++  // In this order: what the video thread takes out meanwhile makes it more, never less.
++  const u32 distance = m_system.GetCommandProcessor().GetFifo().CPReadWriteDistance.load();
++  return m_fifo_position.load() + distance;
++}
+ #endif
+ 
+ void FifoManager::EmulatorState(bool running)
+@@ -313,9 +336,24 @@ void FifoManager::RunGpuLoop()
+         // Run events from the CPU thread.
+         AsyncRequests::GetInstance()->PullEvents();
+ 
++#ifdef __LIBRETRO__
++        // The frontend's frame is complete. What is in the FIFO is for the next one.
++        if (Libretro::FrameAhead::IsFrameDone(m_fifo_position.load(std::memory_order_relaxed)))
++        {
++          m_gpu_mainloop.Leave();
++          return;
++        }
++#endif
++
+         // Do nothing while paused
++#ifdef __LIBRETRO__
++        // (the CPU thread is also stopped when it is far enough ahead)
++        if (!m_emu_running_state.IsSet() && !Libretro::FrameAhead::IsDrawingFrame())
++          return;
++#else
+         if (!m_emu_running_state.IsSet())
+           return;
++#endif
+ 
+         if (m_use_deterministic_gpu_thread)
+         {
+@@ -371,6 +409,10 @@ void FifoManager::RunGpuLoop()
+ 
+             fifo.CPReadPointer.store(readPtr, std::memory_order_relaxed);
+             fifo.CPReadWriteDistance.fetch_sub(GPFifo::GATHER_PIPE_SIZE, std::memory_order_seq_cst);
++#ifdef __LIBRETRO__
++            m_fifo_position.store(m_fifo_position.load(std::memory_order_relaxed) +
++                                  GPFifo::GATHER_PIPE_SIZE);
++#endif
+             if ((write_ptr - m_video_buffer_read_ptr) == 0)
+             {
+               fifo.SafeCPReadPointer.store(fifo.CPReadPointer.load(std::memory_order_relaxed),
+@@ -395,6 +437,13 @@ void FifoManager::RunGpuLoop()
+             // leading the CPU thread to wait in Video_OutputXFB or Video_AccessEFB thus slowing
+             // things down.
+             AsyncRequests::GetInstance()->PullEvents();
++#ifdef __LIBRETRO__
++            if (Libretro::FrameAhead::IsFrameDone(m_fifo_position.load(std::memory_order_relaxed)))
++            {
++              m_gpu_mainloop.Leave();
++              return;
++            }
++#endif
+           }
+ 
+           // fast skip remaining GPU time if fifo is empty
+@@ -418,6 +467,11 @@ void FifoManager::RunGpuLoop()
+             __asm__ volatile("isb");
+ #endif
+         }
++#ifdef __LIBRETRO__
++        // There are commands left, but the game or an interrupt has to come first.
++        if (Libretro::FrameAhead::IsMarkReached())
++          m_gpu_mainloop.Leave();
++#endif
+       },
+       100);
+ #ifdef __LIBRETRO__
+diff --git a/Source/Core/VideoCommon/Fifo.h b/Source/Core/VideoCommon/Fifo.h
+index cff4e79..b4062a5 100644
+--- a/Source/Core/VideoCommon/Fifo.h
++++ b/Source/Core/VideoCommon/Fifo.h
+@@ -77,6 +77,11 @@ public:
+   void ResetVideoBuffer();
+ #ifdef __LIBRETRO__
+   void StopGpuLoop();
++  // On the video thread, while the CPU thread is stopped: draws all that is in the FIFO, and stops
++  // the loop.
++  void FinishGpuLoop();
++  // On the CPU thread: how much was ever put into the FIFO, measured like m_fifo_position.
++  u64 GetFilledUpTo() const;
+ #endif
+ 
+ private:
+@@ -93,6 +98,8 @@ private:
+ #ifdef __LIBRETRO__
+   // Set by StopGpuLoop(), so that a stop requested before RunGpuLoop() got going still ends it.
+   std::atomic<bool> m_stop_gpu_loop_requested{false};
++  // How much the video thread ever took out of the FIFO. Only it writes this.
++  std::atomic<u64> m_fifo_position{0};
+ #endif
+ 
+   Common::Flag m_emu_running_state;
+diff --git a/Source/Core/VideoCommon/VideoBackendBase.cpp b/Source/Core/VideoCommon/VideoBackendBase.cpp
+index ba436d5..a79caac 100644
+--- a/Source/Core/VideoCommon/VideoBackendBase.cpp
++++ b/Source/Core/VideoCommon/VideoBackendBase.cpp
+@@ -1,6 +1,9 @@
+ // Copyright 2011 Dolphin Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#ifdef __LIBRETRO__
++#include "DolphinLibretro/FrameAhead.h"
++#endif
+ #include "VideoCommon/VideoBackendBase.h"
+ 
+ #include <algorithm>
+@@ -110,7 +113,14 @@ void VideoBackendBase::Video_OutputXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride
+ 
+     const TimePoint presentation_time = core_timing.GetTargetHostTime(ticks);
+     AsyncRequests::GetInstance()->PushEvent([=] {
+-      g_presenter->ViSwap(xfb_addr, fb_width, fb_stride, fb_height, ticks, presentation_time);
++      const auto swap = [=] {
++        g_presenter->ViSwap(xfb_addr, fb_width, fb_stride, fb_height, ticks, presentation_time);
++      };
++#ifdef __LIBRETRO__
++      if (Libretro::FrameAhead::KeepPicture(swap))
++        return;
++#endif
++      swap();
+     });
+   }
+ 

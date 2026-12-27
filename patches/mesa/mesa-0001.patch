@@ -1,0 +1,420 @@
+Subject: [PATCH] panfrost: bin a batch while the one before is shaded
+
+The kernel driver takes every buffer of a job for written, and lets the job
+wait for all jobs before it that were given the same buffer. All batches have
+the tiler heap and the sample positions in common, so geometry and fragment
+jobs of different batches never ran at the same time, although the hardware
+has a slot for each.
+
+Give batches one of two tiler heaps, in turn, and the vertex/tiler jobs no
+buffer but that heap, if they consist of ordinary draws which read nothing
+that the GPU has written. The fragment job still gets all buffers. It waits
+for its own geometry because of the heap, and it is the last job of the
+batch, so no buffer is taken for idle too early.
+
+Everything else waits as before: compute jobs, transform feedback, indirect
+draws, vertex shaders with textures, images or storage buffers, and vertex,
+index or uniform buffers that a batch wrote to or that are shared.
+---
+ src/gallium/drivers/panfrost/pan_bo.c        |  1 +
+ src/gallium/drivers/panfrost/pan_bo.h        |  5 ++
+ src/gallium/drivers/panfrost/pan_cmdstream.c | 12 ++-
+ src/gallium/drivers/panfrost/pan_device.c    | 12 +++
+ src/gallium/drivers/panfrost/pan_device.h    |  8 ++
+ src/gallium/drivers/panfrost/pan_helpers.c   |  2 +-
+ src/gallium/drivers/panfrost/pan_jm.c        | 78 +++++++++++++++-----
+ src/gallium/drivers/panfrost/pan_jm.h        |  6 ++
+ src/gallium/drivers/panfrost/pan_job.c       | 14 ++++
+ src/gallium/drivers/panfrost/pan_job.h       |  8 ++
+ src/panfrost/lib/pan_jc.h                    |  6 ++
+ 11 files changed, 129 insertions(+), 23 deletions(-)
+
+diff --git a/src/gallium/drivers/panfrost/pan_bo.c b/src/gallium/drivers/panfrost/pan_bo.c
+index 995224a..29c2263 100644
+--- a/src/gallium/drivers/panfrost/pan_bo.c
++++ b/src/gallium/drivers/panfrost/pan_bo.c
+@@ -408,6 +408,7 @@ panfrost_bo_create(struct panfrost_device *dev, size_t size, uint32_t flags,
+ 
+    panfrost_bo_set_label(bo, label);
+    bo->seqno++;
++   bo->gpu_written = false;
+ 
+    return bo;
+ }
+diff --git a/src/gallium/drivers/panfrost/pan_bo.h b/src/gallium/drivers/panfrost/pan_bo.h
+index fedeb7c..b617ba8 100644
+--- a/src/gallium/drivers/panfrost/pan_bo.h
++++ b/src/gallium/drivers/panfrost/pan_bo.h
+@@ -65,6 +65,11 @@ struct panfrost_bo {
+ 
+    uint32_t flags;
+ 
++   /* Set once a batch writes to the BO, until it comes out of the BO cache
++    * again. Geometry jobs that read such a BO can't run ahead.
++    */
++   bool gpu_written;
++
+    /* Sequence number that gets incremented every time a BO is allocated.
+     * Used to identify stale data in the per-BO access tracking done at the
+     * panfrost_context level.
+diff --git a/src/gallium/drivers/panfrost/pan_cmdstream.c b/src/gallium/drivers/panfrost/pan_cmdstream.c
+index 926aa09..ff5d100 100644
+--- a/src/gallium/drivers/panfrost/pan_cmdstream.c
++++ b/src/gallium/drivers/panfrost/pan_cmdstream.c
+@@ -962,7 +962,7 @@ panfrost_emit_vertex_buffers(struct panfrost_batch *batch)
+       struct panfrost_resource *rsrc = pan_resource(prsrc);
+       assert(!vb.is_user_buffer);
+ 
+-      panfrost_batch_read_rsrc(batch, rsrc);
++      panfrost_batch_read_geometry_rsrc(batch, rsrc);
+ 
+       pan_pack(buffers + i, BUFFER, cfg) {
+          cfg.address = rsrc->plane.base + vb.buffer_offset;
+@@ -1037,7 +1037,7 @@ panfrost_map_constant_buffer_gpu(struct panfrost_batch *batch,
+    struct panfrost_resource *rsrc = pan_resource(cb->buffer);
+ 
+    if (rsrc) {
+-      panfrost_batch_read_rsrc(batch, rsrc);
++      panfrost_batch_read_geometry_rsrc(batch, rsrc);
+ 
+       /* Alignment gauranteed by
+        * pipe_caps.constant_buffer_offset_alignment */
+@@ -2385,7 +2385,7 @@ panfrost_emit_vertex_data(struct panfrost_batch *batch, uint64_t *buffers)
+       if (!rsrc)
+          continue;
+ 
+-      panfrost_batch_read_rsrc(batch, rsrc);
++      panfrost_batch_read_geometry_rsrc(batch, rsrc);
+ 
+       /* Mask off lower bits, see offset fixup below */
+       uint64_t raw_addr = rsrc->plane.base + buf->buffer_offset;
+@@ -3175,6 +3175,11 @@ panfrost_update_shader_state(struct panfrost_batch *batch,
+    if (ss->info.has_shader_clk_instr)
+       batch->need_job_req_cycle_count = true;
+ 
++   if (st == MESA_SHADER_VERTEX &&
++       (ss->info.texture_count || ctx->sampler_view_count[st] ||
++        ctx->image_mask[st] || ctx->ssbo_mask[st]))
++      batch->ordered_geometry = true;
++
+    if (dirty & (PAN_DIRTY_STAGE_TEXTURE | PAN_DIRTY_STAGE_SHADER)) {
+       batch->textures[st] = panfrost_emit_texture_descriptors(batch, st);
+    }
+@@ -3589,6 +3594,7 @@ panfrost_draw_indirect(struct pipe_context *pipe,
+ 
+    struct pipe_draw_info tmp_info = *info;
+ 
++   batch->ordered_geometry = true;
+    panfrost_batch_read_rsrc(batch, pan_resource(indirect->buffer));
+ 
+    panfrost_update_active_prim(ctx, info->mode);
+diff --git a/src/gallium/drivers/panfrost/pan_device.c b/src/gallium/drivers/panfrost/pan_device.c
+index 1bb6348..d815b3d 100644
+--- a/src/gallium/drivers/panfrost/pan_device.c
++++ b/src/gallium/drivers/panfrost/pan_device.c
+@@ -104,6 +104,16 @@ panfrost_open_device(void *memctx, int fd, struct panfrost_device *dev)
+          dev, 128 * 1024 * 1024, PAN_BO_INVISIBLE | PAN_BO_GROWABLE, "Tiler heap");
+       if (!dev->tiler_heap)
+          goto err_free_kmod_dev;
++
++      /* Memory is only allocated when the tiler gets to it. If there is no
++       * second heap, the first one is used for everything.
++       */
++      if (dev->arch >= 6) {
++         dev->second_tiler_heap =
++            panfrost_bo_create(dev, 128 * 1024 * 1024,
++                               PAN_BO_INVISIBLE | PAN_BO_GROWABLE,
++                               "Second tiler heap");
++      }
+    }
+ 
+    pthread_mutex_init(&dev->submit_lock, NULL);
+@@ -122,6 +132,7 @@ err_free_kmod_dev:
+       pandecode_destroy_context(dev->decode_ctx);
+ 
+    panfrost_bo_unreference(dev->tiler_heap);
++   panfrost_bo_unreference(dev->second_tiler_heap);
+    panfrost_bo_unreference(dev->sample_positions);
+ 
+    if (dev->kmod.vm)
+@@ -141,6 +152,7 @@ panfrost_close_device(struct panfrost_device *dev)
+    if (dev->model) {
+       pthread_mutex_destroy(&dev->submit_lock);
+       panfrost_bo_unreference(dev->tiler_heap);
++      panfrost_bo_unreference(dev->second_tiler_heap);
+       panfrost_bo_unreference(dev->sample_positions);
+       panfrost_bo_cache_evict_all(dev);
+       pthread_mutex_destroy(&dev->bo_cache.lock);
+diff --git a/src/gallium/drivers/panfrost/pan_device.h b/src/gallium/drivers/panfrost/pan_device.h
+index 3512273..c29184c 100644
+--- a/src/gallium/drivers/panfrost/pan_device.h
++++ b/src/gallium/drivers/panfrost/pan_device.h
+@@ -144,6 +144,14 @@ struct panfrost_device {
+ 
+    struct panfrost_bo *tiler_heap;
+ 
++   /* On Bifrost and JM Valhall, batches take turns with a second heap. The
++    * geometry of a batch can then be binned while the fragment job of the
++    * batch before still reads its polygon list from the other one. Which one is
++    * next is protected by submit_lock.
++    */
++   struct panfrost_bo *second_tiler_heap;
++   bool use_second_tiler_heap;
++
+    /* The tiler heap is shared by all contexts, and is written by tiler
+     * jobs and read by fragment job. We need to ensure that a
+     * vertex/tiler job chain from one context is not inserted between
+diff --git a/src/gallium/drivers/panfrost/pan_helpers.c b/src/gallium/drivers/panfrost/pan_helpers.c
+index c4b0c16..4dce7cc 100644
+--- a/src/gallium/drivers/panfrost/pan_helpers.c
++++ b/src/gallium/drivers/panfrost/pan_helpers.c
+@@ -87,7 +87,7 @@ panfrost_get_index_buffer(struct panfrost_batch *batch,
+ 
+    if (!info->has_user_indices) {
+       /* Only resources can be directly mapped */
+-      panfrost_batch_read_rsrc(batch, rsrc);
++      panfrost_batch_read_geometry_rsrc(batch, rsrc);
+       return rsrc->plane.base + offset;
+    } else {
+       /* Otherwise, we need to upload to transient memory */
+diff --git a/src/gallium/drivers/panfrost/pan_jm.c b/src/gallium/drivers/panfrost/pan_jm.c
+index ce6e1d9..361f8dd 100644
+--- a/src/gallium/drivers/panfrost/pan_jm.c
++++ b/src/gallium/drivers/panfrost/pan_jm.c
+@@ -69,7 +69,7 @@ GENX(jm_init_batch)(struct panfrost_batch *batch)
+ 
+ static int
+ jm_submit_jc(struct panfrost_batch *batch, uint64_t first_job_desc,
+-             uint32_t reqs, uint32_t out_sync)
++             uint32_t reqs, uint32_t out_sync, bool only_heap)
+ {
+    struct panfrost_context *ctx = batch->ctx;
+    struct pipe_context *gallium = (struct pipe_context *)ctx;
+@@ -115,7 +115,7 @@ jm_submit_jc(struct panfrost_batch *batch, uint64_t first_job_desc,
+    pan_bo_access *flags = util_dynarray_begin(&batch->bos);
+    unsigned end_bo = util_dynarray_num_elements(&batch->bos, pan_bo_access);
+ 
+-   for (int i = 0; i < end_bo; ++i) {
++   for (int i = 0; i < end_bo && !only_heap; ++i) {
+       if (!flags[i])
+          continue;
+ 
+@@ -124,12 +124,14 @@ jm_submit_jc(struct panfrost_batch *batch, uint64_t first_job_desc,
+       panfrost_context_report_bo_access(ctx, pan_lookup_bo(dev, i), flags[i]);
+    }
+ 
+-   panfrost_pool_get_bo_handles(&batch->pool,
+-                                bo_handles + submit.bo_handle_count);
+-   submit.bo_handle_count += panfrost_pool_num_bos(&batch->pool);
+-   panfrost_pool_get_bo_handles(&batch->invisible_pool,
+-                                bo_handles + submit.bo_handle_count);
+-   submit.bo_handle_count += panfrost_pool_num_bos(&batch->invisible_pool);
++   if (!only_heap) {
++      panfrost_pool_get_bo_handles(&batch->pool,
++                                   bo_handles + submit.bo_handle_count);
++      submit.bo_handle_count += panfrost_pool_num_bos(&batch->pool);
++      panfrost_pool_get_bo_handles(&batch->invisible_pool,
++                                   bo_handles + submit.bo_handle_count);
++      submit.bo_handle_count += panfrost_pool_num_bos(&batch->invisible_pool);
++   }
+ 
+    /* Add the tiler heap to the list of accessed BOs if the batch has at
+     * least one tiler job. Tiler heap is written by tiler jobs and read
+@@ -137,11 +139,13 @@ jm_submit_jc(struct panfrost_batch *batch, uint64_t first_job_desc,
+     */
+    if (batch->jm.jobs.vtc_jc.first_tiler)
+       bo_handles[submit.bo_handle_count++] =
+-         panfrost_bo_handle(dev->tiler_heap);
++         panfrost_bo_handle(batch->jm.tiler_heap);
+ 
+    /* Always used on Bifrost, occassionally used on Midgard */
+-   bo_handles[submit.bo_handle_count++] =
+-      panfrost_bo_handle(dev->sample_positions);
++   if (!only_heap) {
++      bo_handles[submit.bo_handle_count++] =
++         panfrost_bo_handle(dev->sample_positions);
++   }
+ 
+    submit.bo_handles = (uint64_t)(uintptr_t)bo_handles;
+    if (ctx->is_noop)
+@@ -174,6 +178,19 @@ jm_submit_jc(struct panfrost_batch *batch, uint64_t first_job_desc,
+    return 0;
+ }
+ 
++#if PAN_ARCH >= 6
++static void
++jm_pack_tiler_heap(struct panfrost_batch *batch, struct panfrost_bo *bo)
++{
++   pan_cast_and_pack(batch->jm.tiler_heap_desc, TILER_HEAP, heap) {
++      heap.size = panfrost_bo_size(bo);
++      heap.base = bo->ptr.gpu;
++      heap.bottom = bo->ptr.gpu;
++      heap.top = bo->ptr.gpu + panfrost_bo_size(bo);
++   }
++}
++#endif
++
+ /* Submit both vertex/tiler and fragment jobs for a batch, possibly with an
+  * outsync corresponding to the later of the two (since there will be an
+  * implicit dep between them) */
+@@ -201,9 +218,35 @@ GENX(jm_submit_batch)(struct panfrost_batch *batch)
+    if (has_tiler)
+       pthread_mutex_lock(&dev->submit_lock);
+ 
++   batch->jm.tiler_heap = dev->tiler_heap;
++
++#if PAN_ARCH >= 6
++   if (has_tiler && dev->second_tiler_heap) {
++      if (dev->use_second_tiler_heap)
++         batch->jm.tiler_heap = dev->second_tiler_heap;
++
++      dev->use_second_tiler_heap = !dev->use_second_tiler_heap;
++      jm_pack_tiler_heap(batch, batch->jm.tiler_heap);
++   }
++#endif
++
++   /* The kernel takes every BO of a job for written, and makes the job wait for
++    * all jobs before it that were given the same BO. As batches always have
++    * some in common, nothing would ever run at the same time. But vertex/tiler
++    * jobs which neither write to memory (other than the tiler heap) nor read
++    * what the GPU has written have nothing to wait for, except for the tiler
++    * heap to be free. So that is the only BO we give them.
++    *
++    * The fragment job gets all of them, and waits for the vertex/tiler jobs
++    * because of the heap. So no BO is considered idle too early.
++    */
++   bool only_heap = PAN_ARCH >= 6 && has_tiler && has_frag &&
++                    !batch->ordered_geometry &&
++                    !batch->jm.jobs.vtc_jc.has_other_jobs;
++
+    if (has_draws) {
+       ret = jm_submit_jc(batch, batch->jm.jobs.vtc_jc.first_job, reqs,
+-                         has_frag ? 0 : out_sync);
++                         has_frag ? 0 : out_sync, only_heap);
+ 
+       if (ret)
+          goto done;
+@@ -211,7 +254,7 @@ GENX(jm_submit_batch)(struct panfrost_batch *batch)
+ 
+    if (has_frag) {
+       ret = jm_submit_jc(batch, batch->jm.jobs.frag, reqs | PANFROST_JD_REQ_FS,
+-                         out_sync);
++                         out_sync, false);
+       if (ret)
+          goto done;
+    }
+@@ -412,12 +455,9 @@ jm_emit_tiler_desc(struct panfrost_batch *batch)
+ 
+    struct pan_ptr t = pan_pool_alloc_desc(&batch->pool.base, TILER_HEAP);
+ 
+-   pan_cast_and_pack(t.cpu, TILER_HEAP, heap) {
+-      heap.size = panfrost_bo_size(dev->tiler_heap);
+-      heap.base = dev->tiler_heap->ptr.gpu;
+-      heap.bottom = dev->tiler_heap->ptr.gpu;
+-      heap.top = dev->tiler_heap->ptr.gpu + panfrost_bo_size(dev->tiler_heap);
+-   }
++   /* Which heap it will be is only known at submission time */
++   batch->jm.tiler_heap_desc = t.cpu;
++   jm_pack_tiler_heap(batch, dev->tiler_heap);
+ 
+    uint64_t heap = t.gpu;
+    ASSERTED unsigned max_levels = dev->tiler_features.max_levels;
+diff --git a/src/gallium/drivers/panfrost/pan_jm.h b/src/gallium/drivers/panfrost/pan_jm.h
+index fad4e17..5e85add 100644
+--- a/src/gallium/drivers/panfrost/pan_jm.h
++++ b/src/gallium/drivers/panfrost/pan_jm.h
+@@ -21,6 +21,12 @@ struct panfrost_jm_batch {
+       /* Fragment job, only one per batch. */
+       uint64_t frag;
+    } jobs;
++
++   /* Tiler heap descriptor, filled in at submission time. */
++   void *tiler_heap_desc;
++
++   /* The tiler heap this batch was given at submission time. */
++   struct panfrost_bo *tiler_heap;
+ };
+ 
+ #if defined(PAN_ARCH) && PAN_ARCH < 10
+diff --git a/src/gallium/drivers/panfrost/pan_job.c b/src/gallium/drivers/panfrost/pan_job.c
+index 7a35e96..e8a2f95 100644
+--- a/src/gallium/drivers/panfrost/pan_job.c
++++ b/src/gallium/drivers/panfrost/pan_job.c
+@@ -362,6 +362,9 @@ panfrost_batch_add_bo_old(struct panfrost_batch *batch, struct panfrost_bo *bo,
+    if (old_flags == flags)
+       return;
+ 
++   if (flags & PAN_BO_ACCESS_WRITE)
++      bo->gpu_written = true;
++
+    flags |= old_flags;
+    *entry = flags;
+ }
+@@ -401,6 +404,17 @@ panfrost_batch_read_rsrc(struct panfrost_batch *batch,
+    panfrost_batch_update_access(batch, rsrc, false);
+ }
+ 
++/* For buffers that are read by vertex/tiler jobs (too) */
++void
++panfrost_batch_read_geometry_rsrc(struct panfrost_batch *batch,
++                                  struct panfrost_resource *rsrc)
++{
++   if (rsrc->bo->gpu_written || (rsrc->bo->flags & PAN_BO_SHARED))
++      batch->ordered_geometry = true;
++
++   panfrost_batch_read_rsrc(batch, rsrc);
++}
++
+ void
+ panfrost_batch_write_rsrc(struct panfrost_batch *batch,
+                           struct panfrost_resource *rsrc)
+diff --git a/src/gallium/drivers/panfrost/pan_job.h b/src/gallium/drivers/panfrost/pan_job.h
+index 787a5c2..5e9cf9b 100644
+--- a/src/gallium/drivers/panfrost/pan_job.h
++++ b/src/gallium/drivers/panfrost/pan_job.h
+@@ -193,6 +193,11 @@ struct panfrost_batch {
+    /* Number of compute jobs in the batch. */
+    uint32_t compute_count;
+ 
++   /* Set when the vertex/tiler jobs access something that the GPU may have
++    * written, so they have to wait for all batches before this one.
++    */
++   bool ordered_geometry;
++
+    /* Set when cycle count is required for this batch. */
+    bool need_job_req_cycle_count;
+ 
+@@ -218,6 +223,9 @@ struct panfrost_batch *panfrost_get_fresh_render_batch(struct panfrost_context *
+ 
+ struct panfrost_batch *panfrost_get_compute_batch(struct panfrost_context *ctx);
+ 
++void panfrost_batch_read_geometry_rsrc(struct panfrost_batch *batch,
++                                       struct panfrost_resource *rsrc);
++
+ void panfrost_batch_add_bo(struct panfrost_batch *batch, struct panfrost_bo *bo);
+ 
+ void panfrost_batch_write_bo(struct panfrost_batch *batch,
+diff --git a/src/panfrost/lib/pan_jc.h b/src/panfrost/lib/pan_jc.h
+index 4fb2469..fd40ac2 100644
+--- a/src/panfrost/lib/pan_jc.h
++++ b/src/panfrost/lib/pan_jc.h
+@@ -32,6 +32,9 @@ struct pan_jc {
+     * tiler job, or zero if none have been emitted) */
+    unsigned tiler_dep;
+ 
++   /* Set when there are jobs in the chain that don't use the tiler */
++   bool has_other_jobs;
++
+    /* The job index of the WRITE_VALUE job (before it has been created) */
+    unsigned write_value_index;
+ };
+@@ -155,6 +158,9 @@ pan_jc_add_job(struct pan_jc *jc, enum mali_job_type type, bool barrier,
+          global_dep = jc->write_value_index;
+    }
+ 
++   if (!job_uses_tiling(type))
++      jc->has_other_jobs = true;
++
+    /* Assign the index */
+    unsigned index = ++jc->job_index;
+ 

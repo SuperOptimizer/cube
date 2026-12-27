@@ -1,0 +1,30 @@
+Subject: [PATCH] HLE: stop at once when a program returns to the loader
+
+The CPU thread went on until the end of its time slice, with whatever comes
+after the program's last instruction. That could be thousands of invalid
+accesses, each with a warning in the log.
+---
+ Source/Core/Core/HLE/HLE_Misc.cpp | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/Source/Core/Core/HLE/HLE_Misc.cpp b/Source/Core/Core/HLE/HLE_Misc.cpp
+index c9f160a..518d05d 100644
+--- a/Source/Core/Core/HLE/HLE_Misc.cpp
++++ b/Source/Core/Core/HLE/HLE_Misc.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include "Common/CommonTypes.h"
+ #include "Core/Core.h"
++#include "Core/CoreTiming.h"
+ #include "Core/GeckoCode.h"
+ #include "Core/HW/CPU.h"
+ #include "Core/Host.h"
+@@ -28,6 +29,8 @@ void HBReload(const Core::CPUThreadGuard& guard)
+   // There isn't much we can do. Just stop cleanly.
+   auto& system = guard.GetSystem();
+   system.GetCPU().Break();
++  // Not at the end of the time slice: nothing sensible is left to run until then
++  system.GetCoreTiming().ForceExceptionCheck(0);
+   Host_Message(HostMessageID::WMUserStop);
+ }
+ 
