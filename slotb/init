@@ -1,6 +1,7 @@
 #!/bin/sh
 # Slot B's first program: a shell over USB, the display and the buttons, then the boot menu.
-# Of the device's own storage it touches misc only (which slot is next); a card is looked at read-only until it is chosen.
+# Of the device's own storage it touches misc only (which slot is next), and userdata if a Linux is installed there (install.sh);
+# that and a card are looked at read-only until they are chosen.
 /bin/busybox mkdir -p /proc /sys /dev /tmp /run /config /mnt
 /bin/busybox mount -t proc proc /proc
 /bin/busybox mount -t sysfs sysfs /sys
@@ -54,6 +55,14 @@ fi
 for m in $(cat /lib/modules/order); do insmod /lib/modules/$m.ko 2>/dev/null || log "module $m did not load"; done
 log "modules done"
 
+# What cannot be replaced, the bootloader's parts and this device's calibration, is not to be written by any slip of a
+# system started from here. That leaves misc (cube-slot), boot_b (this) and userdata.
+for d in /sys/class/block/sd*; do
+    n=${d##*/}
+    [ -e $d/partition ] || ! ls -d $d/$n[0-9]* > /dev/null 2>&1 || continue # the disk itself: its partitions would go with it
+    case $(sed -n 's/^PARTNAME=//p' $d/uevent) in misc|boot_b|userdata) ;; *) blockdev --setro /dev/$n || log "$n stays writable";; esac
+done
+
 cube-slot b > /dev/kmsg 2>&1 # we are up: all our tries again (cube-slot.c)
 
 message() { # until the next one, or the menu
@@ -61,12 +70,13 @@ message() { # until the next one, or the menu
     shown=
     [ -z "$1" ] || { cube-menu -m "$1" </dev/null 2>/dev/kmsg & shown=$!; }
 }
-# a Linux system on the card: a partition with /sbin/init. Looked at read-only.
+# Linux systems: a partition with /sbin/init, on a card or userdata, that one first. Looked at read-only.
+internal=
+for d in /sys/class/block/sd*; do grep -qx PARTNAME=userdata $d/uevent && internal=${d##*/}; done
 systems() {
     mkdir -p /mnt/look
-    for d in /sys/class/block/mmcblk*; do
-        n=${d##*/}
-        case $n in mmcblk*boot*|mmcblk*rpmb|'mmcblk*') continue;; esac
+    for n in $internal $(cd /sys/class/block && ls -d mmcblk* 2>/dev/null); do
+        case $n in mmcblk*boot*|mmcblk*rpmb) continue;; esac
         mount -t ext4 -o ro,noload /dev/$n /mnt/look 2>/dev/null || continue
         if [ -x /mnt/look/sbin/init ] || [ -L /mnt/look/sbin/init ]; then
             echo "$n $(sed -n 's/^PRETTY_NAME="*\([^"]*\)"*$/\1/p' /mnt/look/etc/os-release 2>/dev/null)"
@@ -76,9 +86,12 @@ systems() {
 }
 linux() { # does not come back if it works
     mkdir -p /mnt/root
+    if [ -x /bin/e2fsck ]; then
+        e2fsck -p /dev/$1 > /dev/kmsg 2>&1; [ $? -lt 4 ] || { message "It needs a repair: e2fsck /dev/$1"; sleep 8; return; }
+    fi
     mount -t ext4 -o rw,noatime /dev/$1 /mnt/root || return
     log "switching to $1"
-    echo > /config/usb_gadget/cube/UDC
+    [ -x /mnt/root/usr/local/sbin/usb-net ] || echo > /config/usb_gadget/cube/UDC # our own goes on with USB as it is
     enter
 }
 memory() { # the one in this image, unpacked into memory; does not come back if it works. USB stays as it is. "desktop": and starts that
@@ -102,22 +115,31 @@ enter() { # what is in /mnt/root
 }
 while :; do
     systems > /tmp/systems
-    set -- "Android"
-    while read -r n name; do set -- "$@" "${name:-Linux} ($n)"; done < /tmp/systems
-    many=$(grep -c . /tmp/systems)
+    set --; wait=; android="Android"
+    while read -r n name; do
+        [ "$n" = "$internal" ] && wait="-t 10" android="Android (it would erase Linux)" n=internal
+        set -- "$@" "${name:-Linux} ($n)"
+    done < /tmp/systems
+    many=$#
+    [ -n "$wait" ] || set -- "$@" "$android" # with a Linux in its place it goes to the end, and nothing that waits starts it
     [ ! -f /boot/ramroot.cpio.xz ] || set -- "$@" "Linux in memory"
-    [ ! -f /boot/desktop.tar.xz ] || set -- "$@" "Linux desktop"
+    [ ! -f /boot/desktop.tar.xz ] || set -- "$@" "Linux desktop in memory"
     [ ! -f /boot/micros ] || set -- "$@" "micros (test)"
     set -- "$@" "Look again for a card" "Restart" "Power off"
+    [ -z "$wait" ] || set -- "$@" "$android"
     message
-    c=$(cube-menu "RG Cube" "$@" 2>/dev/kmsg) || { log "no menu"; sleep 60; continue; }
+    c=$(cube-menu $wait "RG Cube" "$@" 2>/dev/kmsg) || { log "no menu"; sleep 60; continue; }
     log "chosen: $c"
-    [ "$c" -ge 1 ] && [ "$c" -le "$many" ] && linux "$(sed -n "${c}s/ .*//p" /tmp/systems)"
+    [ "$c" -lt "$many" ] && linux "$(sed -n "$((c + 1))s/ .*//p" /tmp/systems)"
     shift "$c"
     case $1 in
+    "Android (it"*)
+        # its recovery finds no data that it knows and offers to erase; from there it takes a computer to get back here
+        [ "$(cube-menu "Android has no data any more" "Back" "Start it; it offers to erase Linux" 2>/dev/kmsg)" = 1 ] || continue
+        message "Starting Android"; cube-slot a > /dev/kmsg 2>&1 && sync && reboot -f;;
     Android) message "Starting Android"; cube-slot a > /dev/kmsg 2>&1 && sync && reboot -f;;
     "Linux in"*) message "Starting Linux"; memory;;
-    "Linux desktop") message "Starting the desktop"; memory desktop;;
+    "Linux desktop"*) message "Starting the desktop"; memory desktop;;
     micros*) message "Starting micros"; sleep 1; cube-kexec /boot/micros - "lcd_size=720x720 scale=2 init=/bin/stay restart" > /dev/kmsg 2>&1;;
     Look*) continue;;
     Restart) message "Restarting"; sync; reboot -f;;

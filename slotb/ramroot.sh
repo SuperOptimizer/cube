@@ -50,6 +50,7 @@ ttyGS0::respawn:/usr/local/sbin/usb-shell
 ::once:/usr/local/sbin/usb-net
 ::once:/usr/local/sbin/gl-driver
 ::once:/usr/local/sbin/desktop auto
+::once:/usr/local/sbin/wifi -a
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/sbin/openrc shutdown
 I
@@ -90,6 +91,7 @@ case "$z" in /usr/share/zoneinfo/*) install -D -m 0644 "$z" "$r$z"; ln -sf "$z" 
 [ ! -f "$out/../mesa/gl.tar" ] || tar -xf "$out/../mesa/gl.tar" --no-same-owner -C "$r" # scripts/mesa.sh
 tr -d '\r' < "$here/usb-net.sh" > "$r/usr/local/sbin/usb-net"
 for t in wifi sound bluetooth fan; do tr -d '\r' < "$here/$t.sh" > "$r/usr/local/sbin/$t"; done
+tr -d '\r' < "$here/install.sh" > "$r/usr/local/sbin/cube-install"
 f="$(ls "$out"/../rgslide-linux/third_party/mu300-linux/tools/bt-init/mu300-bt-init.c 2>/dev/null || true)" # writes the chip's Bluetooth settings
 [ -z "$f" ] || aarch64-linux-gnu-gcc -static -O2 -s "$f" -o "$r/usr/local/sbin/bt-init"
 cat > "$r/etc/asound.conf" <<'I'
@@ -107,7 +109,8 @@ cat > "$r/etc/motd" <<'I'
 Alpine Linux on the RG Cube, running from memory: everything here is gone at the
 next restart. The power key, or "reboot", goes back to the boot menu.
 "wifi" joins a network; "bluetooth", "sound", "fan" do what they say. "glcube" is OpenGL.
-Internal storage is /dev/sd*. It holds Android; nothing here mounts it.
+Internal storage is /dev/sd*; nothing here mounts it. "cube-install" puts this system there, in
+place of Android's apps and data.
 
 I
 grep PRETTY root/etc/os-release; du -sm root | cut -f1

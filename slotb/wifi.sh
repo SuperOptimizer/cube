@@ -1,7 +1,10 @@
 #!/bin/sh
 # wifi : join a network. The chip's firmware is the maker's and not ours to pass on: it is read from the Android on
-# this device, read-only. Name and password stay in memory.
-want=$1
+# this device, read-only. Name and password stay in memory; an installed system (install.sh) keeps them in /etc/wpa.conf,
+# for root only, and joins again at every start ("wifi -a", from inittab). Delete that file to end this.
+want=$1; c=/run/wpa.conf; keep=
+[ "$(awk '$2 == "/" { t = $3 } END { print t }' /proc/mounts)" = tmpfs ] || keep=/etc/wpa.conf
+[ "$want" != -a ] || [ -n "$keep" -a -s "$keep" ] || exit 0
 say() { echo "wifi: $*"; }
 part() { for d in /sys/class/block/sd*; do grep -qx "PARTNAME=$1" $d/uevent 2>/dev/null && echo /dev/${d##*/} && return; done; }
 if [ ! -e /sys/class/net/wlan0 ]; then
@@ -25,6 +28,9 @@ if [ ! -e /sys/class/net/wlan0 ]; then
 fi
 ip link set wlan0 up; sleep 1
 [ "$want" != -s ] || exit 0 # only start it
+umask 077
+if [ "$want" = -a ]; then cp $keep $c
+else
 if [ -z "$want" ]; then
     iw dev wlan0 scan | sed -n 's/^\tSSID: \(..*\)/  \1/p' | sort -u
     printf 'network: '; read -r name
@@ -33,13 +39,14 @@ else
 fi
 [ -n "$name" ] || exit 1
 printf 'password (empty: none): '; stty -echo 2>/dev/null; IFS= read -r pass; stty echo 2>/dev/null; echo
-c=/run/wpa.conf; umask 077
 if [ -z "$pass" ]; then printf 'network={\n\tssid="%s"\n\tkey_mgmt=NONE\n}\n' "$name" > $c
 else printf '%s\n' "$pass" | wpa_passphrase "$name" | grep -v '#psk=' > $c || { say "not a possible password"; exit 1; }; fi
+fi
 killall wpa_supplicant udhcpc 2>/dev/null; sleep 1
 wpa_supplicant -B -i wlan0 -c $c > /dev/null || exit 1
 i=0; while [ $i -lt 25 ] && ! iw dev wlan0 link | grep -q ^Connected; do sleep 1; i=$((i + 1)); done
-iw dev wlan0 link | grep -q ^Connected || { say "could not join: wrong password, or too far?"; exit 1; }
+iw dev wlan0 link | grep -q ^Connected || [ "$want" = -a ] || { say "could not join: wrong password, or too far?"; exit 1; } # (-a: it goes on trying)
+[ -z "$keep" -o "$want" = -a ] || cp $c $keep
 udhcpc -i wlan0 -b -t 8 | tail -n 1
-ntpd -nq -p pool.ntp.org > /dev/null 2>&1 & # the clock is not set at the start, and https needs it
+(ntpd -nq -p pool.ntp.org && hwclock -u -w) > /dev/null 2>&1 & # https needs the right time; the clock in the device keeps it
 say "$(iw dev wlan0 link | grep -E 'SSID|signal' | tr -s '\t\n' ' ')"

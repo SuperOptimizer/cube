@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# pack.sh OUT.img : the slot B image from the kernel and modules that scripts/build.sh made
+# [SMALL=1] pack.sh OUT.img : the slot B image from the kernel and modules that scripts/build.sh made. SMALL=1: without the desktop,
+# which an installed Linux (install.sh) has already
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/../scripts/env.sh"
 o="$UPSTREAM/out/mainline"; s="$(mktemp -d)"; trap 'rm -rf "$s"' EXIT
@@ -15,7 +16,12 @@ for t in cube-menu cube-slot cube-kexec; do
 done
 [ ! -f "$CUBE_WORK/out/micros" ] || install -D -m 0644 "$CUBE_WORK/out/micros" "$s/r/boot/micros" # its Image, if there is one
 [ ! -f "$CUBE_WORK/ramroot/ramroot.cpio.xz" ] || install -D -m 0644 "$CUBE_WORK/ramroot/ramroot.cpio.xz" "$s/r/boot/ramroot.cpio.xz" # ramroot.sh
-[ ! -f "$CUBE_WORK/desktop/desktop.tar.xz" ] || install -D -m 0644 "$CUBE_WORK/desktop/desktop.tar.xz" "$s/r/boot/desktop.tar.xz" # desktop/build.sh
+[ -n "${SMALL:-}" ] || [ ! -f "$CUBE_WORK/desktop/desktop.tar.xz" ] || install -D -m 0644 "$CUBE_WORK/desktop/desktop.tar.xz" "$s/r/boot/desktop.tar.xz" # desktop/build.sh
+# what checks an installed Linux before it is mounted: Alpine's, with the libraries it wants
+need() { local l; for l in $(readelf -d "$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do [ ! -e "$s/r/lib/$l" ] || continue
+    case $l in libc.musl-*) l=ld-musl-aarch64.so.1; ln -sf $l "$s/r/lib/libc.musl-aarch64.so.1";; esac
+    f="$(find "$R/lib" "$R/usr/lib" -maxdepth 1 -name "$l" | head -1)"; [ -n "$f" ] || { echo "no $l" >&2; exit 1; }; install -m 0755 "$(readlink -f "$f")" "$s/r/lib/$l"; need "$f"; done; }
+R="$CUBE_WORK/ramroot/root"; e="$(find "$R/sbin" "$R/usr/sbin" -name e2fsck 2>/dev/null | head -1)"; [ -z "$e" ] || { install -m 0755 "$e" "$s/r/bin/e2fsck"; need "$e"; }
 mods="font sysfillrect syscopyarea sysimgblt fb_sys_fops fb drm_kms_helper drm_client_lib drm_dma_helper drm_shmem_helper sprd-drm rgslide_joypad"
 for m in $mods; do f="$(find "$CUBE_WORK/out/modules" -name "$m.ko" | head -1)"; [ -n "$f" ] || { echo "no module $m" >&2; exit 1; }; install -m 0644 "$f" "$s/r/lib/modules/"; done
 echo $mods | tr ' ' '\n' > "$s/r/lib/modules/order"

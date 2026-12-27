@@ -3,14 +3,15 @@
 Work-in-progress port of mainline Linux 6.18 to the Anbernic RG Cube
 (Unisoc T820 / UMS9620, `ums9620_2h10`).
 
-**Status: boots on a retail RG Cube (first boot 2026-12-25), from
-slot B, with Android left in slot A.** The display, sticks, triggers, touch,
+**Status: runs on a retail RG Cube (first boot 2026-12-25), from
+slot B, with Android's system left in slot A.** The display, sticks, triggers, touch,
 sound, battery gauge and a USB shell work. The boot menu switches back to Android and starts
 another kernel with kexec ([micros](https://github.com/SuperOptimizer/micros) has
 run that way), and it starts a small Alpine Linux that runs from memory, with a
 shell and a network over USB; Wi-Fi and Bluetooth
-work as far as tried (table below). `slotb/desktop` adds a small desktop to it, and `slotb/games` RetroArch, Nintendo 64, PlayStation 2, GameCube and Wii included. Starting a Linux system from a microSD card is written but not
-tried, and there is no installable Linux system yet.
+work as far as tried (table below). `slotb/desktop` adds a small desktop to it, and `slotb/games` RetroArch, Nintendo 64, PlayStation 2, GameCube and Wii included. `cube-install` puts all of that into the
+internal storage, in place of Android's apps and data (docs/slot-b.md, "Installed"). Starting a Linux system from a microSD card is written but not
+tried.
 
 The Cube shares its SoC, PMIC, Wi-Fi and stick controller with other Anbernic
 T820 handhelds, so this repo is only a small delta on top of
@@ -32,7 +33,7 @@ T820 handhelds, so this repo is only a small delta on top of
 | GPU | Mali-G57 | Panfrost | works: OpenGL ES 3.1 and Vulkan 1.4 with Mesa (`scripts/mesa.sh`; Vulkan for this generation of Mali is ours, `patches/mesa`), `glcube` at 60 Hz |
 | Wi-Fi, Bluetooth | Marlin3-Lite over SDIO | upstream modules, `slotb/wifi.sh`, `slotb/bluetooth.sh` | Wi-Fi joins WPA2 on 5 GHz, about 2.8 MB/s seen; Bluetooth scans, pairing not tried |
 | Sound | AGDSP, UMP9620 codec | upstream modules, `slotb/sound.sh` | speakers work; headphones and microphone not tried |
-| Storage | UFS | upstream | detected, partitions listed; reading and writing not tried |
+| Storage | UFS | upstream | works: Linux runs from `userdata` (ext4); 1 GB written in four places and read back, nothing else on it changed |
 | Battery, charger | UMP9620 gauge, AW32257 | upstream | level and charging state reported |
 | microSD | `22210000.sdio` | upstream | detected, no card tried |
 | Stick LEDs | driven through the stick controller | none yet | not started |

@@ -1,6 +1,6 @@
 # Slot B
 
-Android stays in slot A. Our kernel goes into `boot_b`; the other slot B
+Android's system stays in slot A. Our kernel goes into `boot_b`; the other slot B
 partitions are the same as slot A's on stock V1.11.
 
 ## Trying an image once
@@ -36,6 +36,33 @@ before is then in `/sys/fs/pstore`. A forced power-off loses it.
 Load with `KEXEC_FILE_NO_CMA` (`cube-kexec` does). Without it Linux 6.18 puts the
 next kernel into the device tree's `cma_share` at `0xf0000000`, and it hangs.
 
+## Installed
+
+`cube-install`, in "Linux in memory" (below), puts the system that runs there into the internal storage, with everything
+that was unpacked into it: the desktop, the games. It takes `userdata`, 111 of the 118 GB, where Android has its apps and
+data, and **all of that is gone then**. It asks first. No other partition is written.
+
+The boot menu then has it as the first entry and starts it after ten seconds, or stops counting at any key. It is up in 25
+seconds, with the desktop (delete `/etc/desktop-now` for a text console). `e2fsck` checks it before every start. "Linux in
+memory" stays in the menu, to repair it from. `SMALL=1 slotb/pack.sh` makes an image without the desktop, which is
+installed by then.
+
+The rest of the storage is left as it is, for good reasons:
+
+- The bootloader, its security parts and this device's calibration are on the same disk (the bootloader itself writes the
+  time into `miscdata` and its log into `uboot_log` at each start, so these two always differ from a backup). `init` sets every partition but
+  `misc`, `boot_b` and `userdata` read-only at each start, so that a slip does not reach them.
+- `super`, Android's system: the Wi-Fi chip's firmware is read from it (once; an installed system keeps a copy).
+- Slot A is what the bootloader falls back to if `boot_b` stops working. Android finds no data that it knows there, and is
+  expected to offer to erase it, **which would be the end of the installed Linux**. Not tried. The menu asks before it starts
+  Android, and from there it takes fastboot to get back.
+
+Back up everything but `userdata` before, and compare the checksums. A backup made with the unlock tool holds `nr_fixnv1`
+in another form, 512 bytes further on; the ones read by Linux are the partitions as they are.
+
+Tried: restarts, programs from `apk` that stay, Wi-Fi joined again by itself, the clock, the file system closed properly at
+each restart, a PlayStation 2 game from the disk. Not tried: a full disk, losing power while it writes.
+
 ## Linux in memory
 
 `slotb/ramroot.sh $CUBE_WORK/ramroot` puts an Alpine Linux for AArch64 together
@@ -50,7 +77,8 @@ N being the interface's number on the computer.
 
 `wifi` starts the Marlin3 chip and joins a network. The firmware is the maker's,
 so it is in neither this repo nor the image: it is read from Android's `odm` and
-`vendor` in `super`, which is set read-only first and stays mounted read-only.
+`vendor` in `super`, which is set read-only first and stays mounted read-only. An installed system
+keeps the network's name and key in `/etc/wpa.conf`, for root only, and joins again at each start.
 
 `bluetooth` starts the same chip's other half; then use `bluetoothctl`. It gets the
 Wi-Fi's address with the bit for "nobody was given this" set.
@@ -156,8 +184,8 @@ xz -dc games.tar.xz | ssh root@CUBE 'tar -xf - -C /'
 
 "Games" in the desktop's menu starts it, and the pad is the game's until it ends. A confirms
 and B goes back. Held with Select: X opens the menu, R1 saves, L1 loads, Start twice ends.
-Games go into `/home/cube/games`; like everything there, they and what they save are gone
-at the next restart.
+Games go into `/home/cube/games`. In "Linux in memory" they and what they save are gone
+at the next restart; in an installed system they stay.
 
 Tried on the Cube with a pretended pad: 2048, and free programs for the Game Boy, the GBA
 and the NES, at 60 frames a second with none dropped. The other emulators are not tried.
@@ -265,8 +293,8 @@ processor, in Shadow of the Colossus the one that prepares the drawing, and ther
 browser the light on the chosen memory card is now and then drawn twice for one frame with OpenGL (3 of 1,400 pictures),
 and never with Vulkan (2,600).
 
-- A game on DVD has up to 4.7 GB, and everything in `/home/cube` is in memory, with 3.5 GB
-  free. Packed as `.chd` many fit. A microSD card is the real answer.
+- A game on DVD has up to 4.7 GB, too much for "Linux in memory", where 3.5 GB are free. Packed as `.chd` many fit;
+  an installed system has 104 GB.
 
 #### GameCube and Wii
 
@@ -332,8 +360,8 @@ What to know:
 - The Wii's microSD card is the file `saves/dolphin-emu/User/Load/WiiSD.raw`.
 - Left out: a timer that calls the Wii's online service, dead for years, every few minutes. It
   also kept RetroArch from ending for up to a minute.
-- A GameCube disc has up to 1.4 GB, a Wii disc 4.7 GB or more, and everything in `/home/cube`
-  is in memory, with 3.2 GB free. As `.rvz` most GameCube games fit, one or two at a time.
+- A GameCube disc has up to 1.4 GB, a Wii disc 4.7 GB or more. "Linux in memory" has 3.2 GB free: as `.rvz` one or two
+  GameCube games at a time.
 
 ### The fan
 
