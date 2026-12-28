@@ -19,4 +19,8 @@ su -s /bin/sh cube -c '
     export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1
     cd; exec dbus-run-session labwc' > /var/log/desktop.log 2>&1 &
 [ -p /run/pad-mouse ] || { mkfifo /run/pad-mouse; chgrp input /run/pad-mouse; chmod 620 /run/pad-mouse; } # games says there when it wants the pad
+[ -p /run/power ] || { # "Shut down" and "Restart" in the menu (power)
+    mkfifo /run/power; chgrp cube /run/power; chmod 620 /run/power
+    (while :; do read -r w < /run/power; case $w in off) poweroff;; restart) reboot;; esac; done) < /dev/null > /dev/null 2>&1 &
+}
 pad-mouse > /var/log/pad-mouse.log 2>&1 &

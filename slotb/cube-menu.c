@@ -1,5 +1,6 @@
 /* cube-menu TITLE ENTRY... : a menu on the Cube's screen, for the pad, the volume keys or a finger. Prints the number of the entry chosen (from 0).
    -t SECONDS: takes the first entry if nobody touches anything for so long. -m: a message only; stays until it is killed.
+   -k: a message only, until any button or a finger.
    -g: before it gives up the screen on its way out, waits for its standard input to end (so that what was drawn stays). */
 #include <dirent.h>
 #include <drm/drm.h>
@@ -67,7 +68,7 @@ static void text(int x, int y, const char *s, uint32_t c)
 enum { BACK = 0x101418, INK = 0xe8e8e8, DIM = 0x8a949e, BAR = 0x2f6fdb, TOP = 120, ROW = 64 };
 static const char *title;
 static char **items;
-static int n, at;
+static int n, at, hints = 1;
 static void draw(int left)
 {
     char t[46];
@@ -78,7 +79,7 @@ static void draw(int left)
         if (i == at) box(16, TOP + i * ROW, (int)W - 32, ROW - 8, BAR);
         snprintf(t, sizeof t, "%.40s", items[i]), text(40, TOP + i * ROW + 12, t, INK);
     }
-    if (!n) return;
+    if (!n || !hints) return;
     if (left > 0) snprintf(t, sizeof t, "Starting the first in %d", left), text(32, (int)H - 88, t, DIM);
     text(32, (int)H - 48, "D-pad or volume: move   A: start", DIM);
 }
@@ -90,11 +91,11 @@ static double now(void)
 }
 int main(int argc, char **argv)
 {
-    int o, wait = 0, message = 0, hold = 0, chosen = -1;
-    while ((o = getopt(argc, argv, "+t:mg")) != -1) o == 't' ? (void)(wait = atoi(optarg)) : o == 'm' ? (void)(message = 1) : (void)(hold = 1);
-    if (optind >= argc) return fprintf(stderr, "cube-menu [-t SECONDS] [-m] [-g] TITLE ENTRY...\n"), 2;
+    int o, wait = 0, message = 0, any = 0, hold = 0, chosen = -1;
+    while ((o = getopt(argc, argv, "+t:mkg")) != -1) o == 't' ? (void)(wait = atoi(optarg)) : o == 'm' ? (void)(message = 1) : o == 'k' ? (void)(any = 1) : (void)(hold = 1);
+    if (optind >= argc) return fprintf(stderr, "cube-menu [-t SECONDS] [-m] [-k] [-g] TITLE ENTRY...\n"), 2;
     title = argv[optind], items = argv + optind + 1, n = argc - optind - 1;
-    if (message) at = -1;
+    if (message || any) at = -1, hints = 0;
     if (screen()) return 1;
     draw(wait);
     if (message)
@@ -124,6 +125,7 @@ int main(int argc, char **argv)
             struct input_event e;
             while (read(p[i].fd, &e, sizeof e) == sizeof e) {
                 int go = 0;
+                if (any) { if (e.type == EV_KEY && e.value == 1 && e.code != KEY_POWER) chosen = 0; continue; }
                 if (getenv("CUBE_MENU_DEBUG") && e.type != EV_SYN) fprintf(stderr, "input %d: type %d code %d value %d\n", i, e.type, e.code, e.value);
                 if (e.type == EV_KEY && e.value) { /* (the pad says up and down as ABS_HAT0Y as well: once is enough) */
                     if (e.code == BTN_DPAD_UP || e.code == KEY_UP || e.code == KEY_VOLUMEUP) go = -1;

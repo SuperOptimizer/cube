@@ -25,7 +25,7 @@ command -v glib-compile-schemas > /dev/null && glib-compile-schemas $r/usr/share
 command -v update-mime-database > /dev/null && update-mime-database $r/usr/share/mime > /dev/null 2>&1 || true
 rm -rf $r/usr/share/{man,doc,gtk-doc,locale,help}
 install -d $r/usr/local/sbin $r/usr/local/bin $r/etc/desktop $r/usr/share/themes
-for f in desktop.sh:sbin/desktop desktop-keys:bin/desktop-keys labwc-menu:bin/labwc-menu; do tr -d '\r' < "$here/${f%%:*}" > "$r/usr/local/${f#*:}"; chmod 0755 "$r/usr/local/${f#*:}"; done
+for f in desktop.sh:sbin/desktop desktop-keys:bin/desktop-keys labwc-menu:bin/labwc-menu power:bin/power; do tr -d '\r' < "$here/${f%%:*}" > "$r/usr/local/${f#*:}"; chmod 0755 "$r/usr/local/${f#*:}"; done
 for d in labwc waybar foot; do cp -r "$here/$d" $r/etc/desktop/; done
 aarch64-linux-gnu-gcc -static -O2 -s -Wall -Wno-unused-result "$here/pad-mouse.c" -o $r/usr/local/sbin/pad-mouse -lm
 python3 "$here/trim.py" "$T/root" $r

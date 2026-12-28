@@ -113,6 +113,19 @@ enter() { # what is in /mnt/root
     for m in proc sys dev; do mkdir -p /mnt/root/$m; mount --move /$m /mnt/root/$m; done
     exec switch_root /mnt/root /sbin/init
 }
+# Switched off with the cable in, the device is started again at once, by the charger. So it charges, dark after a while, and
+# starts for whoever presses something (the power key restarts, which does the same). Without the cable it goes off.
+charging() {
+    p=/sys/class/power_supply; b=$(ls /sys/class/backlight/*/brightness | head -n 1); full=$(cat $b); log "started by the charger"
+    (i=0 out=0; while sleep 1; do
+        i=$((i + 1)); [ $i != 20 ] || echo 0 > $b
+        if cat $p/*/online | grep -q 1 || grep -qx USB=1 /sys/class/extcon/*/state || grep -qx Charging $p/*/status; then out=0; else out=$((out + 1)); fi
+        [ $out -lt 5 ] || { log "unplugged: off"; sync; poweroff -f; }
+    done) 2>/dev/null & w=$!
+    cube-menu -k "Charging, $(cat $p/*/capacity 2>/dev/null | head -n 1) %" "Any button starts the Cube" > /dev/null 2>/dev/kmsg || sleep 20
+    kill $w; echo $full > $b; log "start asked for"
+}
+! grep -q androidboot.mode=charger /proc/device-tree/chosen/bootargs || charging
 while :; do
     systems > /tmp/systems
     set --; wait=

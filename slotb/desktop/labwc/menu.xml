@@ -10,5 +10,11 @@
     <item label="Keyboard on the screen"><action name="Execute" command="desktop-keys"/></item>
     <separator/>
     <item label="End the desktop"><action name="Exit"/></item>
+    <menu id="power-menu" label="Shut down">
+      <item label="Shut down"><action name="Execute" command="power off"/></item>
+      <item label="Restart"><action name="Execute" command="power restart"/></item>
+      <separator/>
+      <item label="Cancel"/>
+    </menu>
   </menu>
 </openbox_menu>

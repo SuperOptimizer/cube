@@ -1,3 +1,4 @@
 #!/bin/sh
-# labwc-menu : the menu of the desktop, for the bar: the keys that labwc/rc.xml ties to it
-exec wtype -M logo -k space -m logo
+# labwc-menu [power] : a menu of the desktop, for the bar: the keys that labwc/rc.xml ties to it
+k=space; [ "$1" != power ] || k=Escape
+exec wtype -M logo -k $k -m logo

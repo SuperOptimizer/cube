@@ -12,6 +12,7 @@
   <keyboard>
     <default/>
     <keybind key="W-space"><action name="ShowMenu" menu="root-menu"/></keybind>
+    <keybind key="W-Escape"><action name="ShowMenu" menu="power-menu"/></keybind>
     <keybind key="W-Left"><action name="PreviousWindow"/></keybind>
     <keybind key="W-Right"><action name="NextWindow"/></keybind>
   </keyboard>

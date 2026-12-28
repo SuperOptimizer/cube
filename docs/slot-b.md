@@ -31,6 +31,14 @@ The PMIC watchdog runs from the bootloader on, and patch 0103 keeps it running
 over restarts and kexec, so a hang ends in a reset after a minute. The log from
 before is then in `/sys/fs/pstore`. A forced power-off loses it.
 
+## Off, with the cable in
+
+Power-off cuts the power, by the PMIC. With the cable in, the bootloader then starts the device again at once, with
+`androidboot.mode=charger` in its command line; after a restart that says `normal`. `init` does not go to the menu then: it
+shows "Charging", turns the backlight off after 20 seconds, and goes on to the menu at any button or touch. The power key
+restarts, which comes to the same. Without the cable it is meant to switch off after five seconds. That needs three
+readings to agree (charger, connector, battery) and is not tried, nor is switching off without a cable.
+
 ## kexec
 
 Load with `KEXEC_FILE_NO_CMA` (`cube-kexec` does). Without it Linux 6.18 puts the
@@ -169,6 +177,10 @@ pointer, right stick wheel, A left and B right button, X the keyboard, Start the
 D-pad and Y arrows and Enter, L1 and R1 the windows; Home gives the pad to a game and
 takes it back. "Games" takes the pad by itself, and then Home opens RetroArch's menu, and
 only Home held for a second gives the pad back to the desktop. The panel sits a quarter turn round, so the output is turned by 270.
+
+The red button at the end of the bar asks: shut down, restart, cancel. The desktop's user may do neither, so `power` writes
+it into `/run/power`, where a loop of root's (`desktop.sh`) reads it. An installed system ends a running game first and
+waits for it, up to ten seconds, so that its memory card gets written.
 
 ### Games
 

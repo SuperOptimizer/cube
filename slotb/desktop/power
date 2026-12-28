@@ -1,0 +1,4 @@
+#!/bin/sh
+# power off|restart : for the user of the desktop, who may not do that; root's half waits at the other end (desktop.sh)
+case $1 in off|restart) ;; *) echo "power off|restart"; exit 2;; esac
+[ -p /run/power ] && timeout 2 sh -c "echo $1 > /run/power" || { echo "power: nobody listens"; exit 1; }

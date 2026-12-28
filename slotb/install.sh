@@ -28,9 +28,10 @@ mkdir -p $n/tmp $n/mnt $n/proc $n/sys $n/dev $n/run; chmod 1777 $n/tmp
 printf 'LABEL=cube / ext4 rw,noatime 0 0\ntmpfs /tmp tmpfs nosuid,nodev,mode=1777 0 0\n' > $n/etc/fstab
 for s in localmount seedrng; do [ ! -e $n/etc/init.d/$s ] || ln -sf /etc/init.d/$s $n/etc/runlevels/boot/$s; done
 grep -q 'sbin/desktop auto' $n/etc/inittab || sed -i 's,^::ctrlaltdel:,::once:/usr/local/sbin/desktop auto\n&,' $n/etc/inittab # (it goes when the desktop is unpacked)
-# the last thing before a restart: openrc's own attempt comes too early, while the programs it stopped are still ending
+# the last thing before a restart: a game may still have a memory card to write; and openrc's own attempt comes too early, while the programs it stopped are still ending
 cat > $n/usr/local/sbin/down <<'I'
 #!/bin/sh
+killall retroarch 2>/dev/null; i=0; while pidof retroarch > /dev/null && [ $i -lt 40 ]; do sleep 0.25; i=$((i + 1)); done
 /sbin/openrc shutdown
 i=0; until mount -o remount,ro / 2>/dev/null || [ $i -ge 20 ]; do sync; sleep 0.25; i=$((i + 1)); done
 I
